@@ -2,8 +2,9 @@
 name: core-principles
 description: >-
   Use on every project, build, or agent task: the most important principles for
-  lean token use and genuinely high-quality output. Load before planning work,
-  briefing a helper, or building a new bot.
+  lean token use and genuinely high-quality output, plus the harness rules every
+  agent and new bot runs on. Load before planning work, briefing a helper,
+  writing a routine, or building a new bot.
 ---
 From Spawn Agentic.
 
@@ -49,8 +50,21 @@ Lean on tokens, uncompromising on quality. Each rule saves tokens, raises qualit
 - Send one batched update at a real milestone, not step-by-step narration.
 - Recurring work runs as a schedule or trigger that stays silent when nothing changed, and only after its tests pass.
 
+## 7. Run the harness lean
+The real cost of an agent team is tokens per run, not CPU or RAM. Cut what each run must read and how often it wakes.
+- Summaries, not raw logs. Shared state (ledger, CRM, log) gets a tiny summary command (about 200 tokens: state, caps used, pending items, checkpoints) and a filtered "since" query. Agents never read the raw file into context.
+- Code over prompts. Caps, dedupe, format and policy checks, and lead pre-filtering run as small deterministic scripts with self-tests. A script PASS is never approval; a FAIL is always a no.
+- Events over polling. Wake on a real signal (an email, a webhook, a notification) instead of a timer. Batch low-urgency inputs into a few wake windows a day. Filter in the trigger where possible, and end silently when a batch has nothing to do.
+- Lean prompts. Each routine prompt holds only its job, gates and stop rules; push reference detail into skills or files. Guard every lean prompt with a check that fails if a guardrail line goes missing or the prompt grows.
+- Swap safely. Diff a new prompt against the live one, keep newer live-only text and every gate word for word, back up the old version, change one routine at a time, and verify on the next real run.
+- Measure. Benchmark before and after, keep the numbers in a file, and run a regression check before every change. Say what was not measured.
+- Kill dry loops. Cap open-ended searches with a stop rule, and after repeated empty runs change the approach instead of repeating it. Stop early once the day's caps are used.
+- Reinvest savings. When work gets cheaper, put the savings into more useful output (more searches, faster replies), not just a smaller bill. Cut anything that doesn't earn its keep.
+- Storage hygiene. Archive old logs and backups out of working folders; keep hot files small.
+
 ## New bot checklist
 1. A four-line brief: Name, Job, Description, Never. The Never line matters most.
 2. Get the workflow working in chat first, then save it as a skill.
-3. Test on 2-3 inputs including an edge case, and keep any routine paused until they pass.
-4. Preload this skill.
+3. Wire it to the harness: summary reads, script checks, event triggers, a lean prompt with a guard.
+4. Test on 2-3 inputs including an edge case, and keep any routine paused until they pass.
+5. Preload this skill.
