@@ -1,5 +1,5 @@
 ---
-name: core-principles
+name: harness
 description: >-
   Use on every project, build, or agent task: the most important principles for
   lean token use and genuinely high-quality output, plus the harness rules every
@@ -8,7 +8,7 @@ description: >-
 ---
 From Spawn Agentic.
 
-# Core Principles
+# SPAWN|harness
 Lean on tokens, uncompromising on quality. Each rule saves tokens, raises quality, or both.
 
 ## 1. Think before spending
