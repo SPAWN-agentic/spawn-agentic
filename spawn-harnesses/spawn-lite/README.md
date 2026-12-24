@@ -2,7 +2,7 @@
 
 Standalone SPAWN Agentic package: an ultra-light harness around a small or weak model.
 
-This package is independent. It does not import `plasma_core` and does not depend on `plasma-v2.2/`.
+This package is independent. It does not import `plasma_core` and does not depend on `plasma-v2.2/`. From the repository root it lives at `spawn-harnesses/spawn-lite/`.
 
 ## What it does
 
@@ -23,6 +23,6 @@ This package is independent. It does not import `plasma_core` and does not depen
 ## Run
 
 ```bash
-PYTHONPATH=spawn-lite python3 -m unittest discover -s spawn-lite/tests -v
-python3 spawn-lite/measure_prompts.py
+PYTHONPATH=spawn-harnesses/spawn-lite python3 -m unittest discover -s spawn-harnesses/spawn-lite/tests -v
+python3 spawn-harnesses/spawn-lite/measure_prompts.py
 ```

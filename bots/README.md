@@ -4,7 +4,7 @@ description: Use when choosing one of the single-skill bots in this folder or in
 ---
 # Single-skill bots
 
-Each folder below holds one bot as a single standalone `SKILL.md`. Every file runs start to finish on its own, with no shared files, and includes a built-in first-run introduction for a new owner.
+Each folder below holds one standalone `SKILL.md`. Every file runs start to finish on its own, with no shared files. The five operational bots include a built-in first-run introduction for a new owner. `team-roster` is the routing template for a multi-bot team.
 
 | Bot | What it does | Sends anything? |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ Each folder below holds one bot as a single standalone `SKILL.md`. Every file ru
 | [inbox-triage](inbox-triage/SKILL.md) | Labels incoming email, drafts replies from a knowledge base, and escalates urgent or sensitive mail. | Drafts only; a person approves every reply. |
 | [invoice-chasing](invoice-chasing/SKILL.md) | Finds overdue invoices and drafts payment reminders from owner-written wording. | Drafts only; the owner approves every reminder. |
 | [meeting-notes](meeting-notes/SKILL.md) | Turns transcripts into summaries, decisions and action items with owners and dates. | Drafts only; the owner approves any follow-up. |
+| [team-roster](team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. | No. It routes work; it does not send messages. |
 
 ## How to drop one in
 1. Pick a bot and copy its folder, for example `lead-capture/`, into your agent's skills folder. Keep the folder name and `SKILL.md` together.

@@ -15,7 +15,10 @@ Stdlib-only Python 3 harness core from SPAWN Agentic. Rewrites and deduplicates 
 
 ## Quick Start
 
+From the repository root:
+
 ```bash
+cd spawn-harnesses/plasma-v2.2
 ./selfcheck.sh
 ```
 
