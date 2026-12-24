@@ -6,6 +6,8 @@ remote hosts, and writes nothing into the target.
 
 ## Usage
 
+Run these from `spawn-harnesses/plasma-v2.2/`:
+
     bin/spawn-sec-review --target <local_path> --self-repo [--format json|text] [--no-fail-on-findings]
     bin/spawn-sec-review --target <local_path> --auth-file scope.json [--format json]
     python3 packages/spawn-sec-review --target <local_path> --self-repo
@@ -85,3 +87,5 @@ by keywords (`realpath`, `commonpath`, `startswith`, ...) in the enclosing funct
 ## Tests
 
     python3 -m unittest -v packages/spawn-sec-review/tests/test_spawn_sec_review.py
+
+Run that command from `spawn-harnesses/plasma-v2.2/`.

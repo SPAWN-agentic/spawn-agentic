@@ -16,7 +16,7 @@ A script PASS is never approval. A FAIL is always a no.
 ## Quick start
 
 ~~~bash
-cd plasma
+cd spawn-harnesses/plasma
 python3 runtime_hooks.py route --text "Summarize this report"
 python3 runtime_hooks.py scrub --text "password=<your-password-here>"
 python3 runtime_hooks.py verify --spawn-style --file SKILL.md
@@ -33,6 +33,8 @@ Each command accepts --text, --file (with --raw-file for plain text) or --json, 
 - Approver roles: a ledger entry counts as an approval only when its actor is owner, approver or admin.
 
 ## Run the tests
+
+From `spawn-harnesses/plasma`:
 
 ~~~bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_runtime_hooks.py
