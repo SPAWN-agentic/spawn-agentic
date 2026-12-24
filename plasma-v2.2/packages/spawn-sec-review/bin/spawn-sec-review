@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# spawn-sec-review CLI wrapper. Exit: 0 clean, 1 HIGH/CRITICAL findings, 2 scope refusal / usage error.
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 "$(cd "$(dirname "$0")/.." && pwd)/cli.py" "$@"
