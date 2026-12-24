@@ -14,6 +14,7 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 | Skill | What it does |
 |---|---|
 | [team-roster](bots/team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. |
+| [iterative-calibration](bots/iterative-calibration/SKILL.md) | Scores a work product against a fixed rubric over a few measured passes, logs each change, and stops on a hard rule. |
 | [SPAWN\|plasma](spawn-harnesses/plasma/SKILL.md) | Lean-token, high-quality working rules for any agent and new bot, plus the harness rules they run on: scoping, briefing helpers, verification, honesty, safety gates, and running the harness lean. |
 
 Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly published as `SPAWN|harness` (`harness`) and `core-principles`.
@@ -31,11 +32,11 @@ Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly publ
 
 ## Bots
 
-[bots/](bots/) holds the single-skill bots and [team-roster](bots/team-roster/SKILL.md). See [bots/README.md](bots/README.md).
+[bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), and [iterative-calibration](bots/iterative-calibration/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture` and `spreadsheet-cleanup` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).
 
 ## Install
 
-Copy the folder's `SKILL.md` into your agent's skills directory, then fill in any placeholders. Or clone the repository:
+Copy the folder, including `SKILL.md` and any `scripts/` files, into your agent's skills directory, then fill in any placeholders. Or clone the repository:
 
 ```bash
 git clone https://github.com/SPAWN-agentic/spawn-agentic
