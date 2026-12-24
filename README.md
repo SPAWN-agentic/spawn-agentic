@@ -14,9 +14,9 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 | Skill | What it does |
 |---|---|
 | [team-roster](team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. |
-| [SPAWN\|harness](harness/SKILL.md) | Lean-token, high-quality working rules for any agent and new bot, plus the harness rules they run on: scoping, briefing helpers, verification, honesty, safety gates, and running the harness lean. |
+| [SPAWN\|plasma](plasma/SKILL.md) | Lean-token, high-quality working rules for any agent and new bot, plus the harness rules they run on: scoping, briefing helpers, verification, honesty, safety gates, and running the harness lean. |
 
-Note: `SPAWN|harness` (`harness`) was formerly `core-principles`.
+Note: `SPAWN|plasma` (`plasma`) includes the rules formerly published as `SPAWN|harness` (`harness`) and `core-principles`.
 
 ## SPAWN|plasma
 
