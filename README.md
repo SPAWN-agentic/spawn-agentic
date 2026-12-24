@@ -18,6 +18,14 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 Note: `SPAWN|harness` (`harness`) was formerly `core-principles`.
 
+## SPAWN|plasma
+
+[plasma/](plasma/) is SPAWN|plasma, the v2.1.2 harness: deterministic runtime hooks (`route`, `scrub`, `stop`, `verify`), the slim core skill, and 112 unit tests. Setup, commands, and configuration are in [plasma/README.md](plasma/README.md).
+
+## Bots
+
+[bots/](bots/) holds five single-skill bots. Each bot is one standalone `SKILL.md` with a first-run introduction for a new owner. See [bots/README.md](bots/README.md).
+
 ## Install
 
 Copy the folder's `SKILL.md` into your agent's skills directory, then fill in any placeholders. Or clone the repository:
