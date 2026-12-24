@@ -14,6 +14,7 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 | Skill | What it does |
 |---|---|
 | [team-roster](bots/team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. |
+| [iterative-calibration](bots/iterative-calibration/SKILL.md) | Scores a work product against a fixed rubric over a few passes, logs each change, and stops when the stop rule fires. |
 | [SPAWN\|plasma](spawn-harnesses/plasma/SKILL.md) | Lean-token, high-quality working rules for any agent and new bot, plus the harness rules they run on: scoping, briefing helpers, verification, honesty, safety gates, and running the harness lean. |
 
 Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly published as `SPAWN|harness` (`harness`) and `core-principles`.
@@ -31,11 +32,22 @@ Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly publ
 
 ## Bots
 
-[bots/](bots/) holds the single-skill bots and [team-roster](bots/team-roster/SKILL.md). See [bots/README.md](bots/README.md).
+[bots/](bots/) holds the single-skill bots, [iterative-calibration](bots/iterative-calibration/SKILL.md), and [team-roster](bots/team-roster/SKILL.md). Each operational bot includes a first-run introduction for a new owner. `lead-capture` and `spreadsheet-cleanup` also keep a script in `scripts/`. See [bots/README.md](bots/README.md).
+
+| Bot | What it does |
+|---|---|
+| [lead-capture](bots/lead-capture/SKILL.md) | Adds new leads to a CRM copy and flags conflicts, duplicates and missing emails. |
+| [spreadsheet-cleanup](bots/spreadsheet-cleanup/SKILL.md) | Matches rows between two sheets and writes a new file with a Review sheet. |
+| [inbox-triage](bots/inbox-triage/SKILL.md) | Labels incoming email and drafts replies for a person to approve. |
+| [invoice-chasing](bots/invoice-chasing/SKILL.md) | Finds overdue invoices and drafts payment reminders for the owner to approve. |
+| [meeting-notes](bots/meeting-notes/SKILL.md) | Turns transcripts into summaries, decisions and action items. |
+| [faq-chatbot](bots/faq-chatbot/SKILL.md) | Answers website questions from a supplied FAQ and hands real enquiries to staff. |
+| [booking-reminders](bots/booking-reminders/SKILL.md) | Offers open slots, drafts bookings, and queues reminders for opted-in clients. |
+| [weekly-kpi-report](bots/weekly-kpi-report/SKILL.md) | Drafts one weekly numbers report and holds it for owner approval. |
 
 ## Install
 
-Copy the folder's `SKILL.md` into your agent's skills directory, then fill in any placeholders. Or clone the repository:
+Copy the folder, including `SKILL.md` and any `scripts/` files, into your agent's skills directory, then fill in any placeholders. Or clone the repository:
 
 ```bash
 git clone https://github.com/SPAWN-agentic/spawn-agentic
