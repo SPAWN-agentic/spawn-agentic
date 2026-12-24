@@ -16,10 +16,9 @@ run() {
   [ $rc -eq 0 ] || { fails=$((fails+1)); printf '%s\n' "$out"; }
 }
 echo "== SPAWN|plasma $(bin/plasma-gate version | awk '{print $2}') selfcheck $(date '+%Y-%m-%d %H:%M %Z')"
-for m in tests/test_complexity_gate.py tests/test_core.py packages/spawn-chat/tests/test_spawn_chat.py packages/spawn-lite/tests/test_spawn_lite.py packages/spawn-sec-review/tests/test_spawn_sec_review.py; do
+for m in tests/test_complexity_gate.py tests/test_core.py packages/spawn-sec-review/tests/test_spawn_sec_review.py; do
   run "$m" python3 -m unittest -v "$m"
 done
-run "packages/spawn-chat/bench_chat.py" python3 packages/spawn-chat/bench_chat.py
 
 echo "== CLI smoke checks"
 smoke() {
@@ -53,8 +52,5 @@ smoke "sec-review missing authorization exit 2" 2 '' $SSR --target "$SR_CLEAN" -
 smoke "sec-review no target exit 2" 2 '' $SSR
 smoke "sec-review module entry exit 0" 0 '' python3 packages/spawn-sec-review --target "$SR_CLEAN" --self-repo
 rm -rf "$SR_CLEAN" "$SR_BAD"
-
-echo "== prompt sizes"
-python3 tools/measure_prompts.py
 
 if [ $fails -eq 0 ]; then echo "SELFCHECK: PASS"; exit 0; else echo "SELFCHECK: FAIL ($fails step(s))"; exit 1; fi

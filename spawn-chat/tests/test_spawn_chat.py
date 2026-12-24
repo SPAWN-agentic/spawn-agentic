@@ -5,9 +5,7 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PKG_ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-sys.path.insert(0, PKG_ROOT)
 
 import bench_chat  # noqa: E402
 import chat_harness as ch  # noqa: E402

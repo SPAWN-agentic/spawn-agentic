@@ -1,21 +1,18 @@
-"""SPAWN|(lite) v2.2 ultra-light harness: hard-code Python wrapper around a small/weak model.
+"""SPAWN|(lite) ultra-light harness: hard-code Python wrapper around a small/weak model.
 
 The model only writes text (optionally a JSON object {"answer": ...}). Everything else is deterministic
-Python from plasma_core: schema validation, command execution with evidence capture, repeat-error stop,
-and the Complexity Gate post-filter. The model never runs commands itself.
+stdlib Python in this package: schema validation, command execution with evidence capture, repeat-error
+stop, and a local output-gate post-filter. The model never runs commands itself.
 """
 import json
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
-from plasma_core.complexity_gate import run_complexity_gate  # noqa: E402
-from plasma_core.evidence import EvidenceLedger  # noqa: E402
-from plasma_core.guards import PathGuard, Stop, StopGuard, scrub  # noqa: E402
+from local_runtime import EvidenceLedger, PathGuard, Stop, StopGuard, run_complexity_gate, scrub  # noqa: E402
 
 PROMPT_PATH = os.path.join(HERE, "prompt.txt")
 SCHEMA = {"required": {"answer": "str"}}
@@ -96,7 +93,7 @@ class LiteRunner:
         if answer is None:
             return {"status": "REJECTED", "problems": problems, "answer": None}
         clean, found = scrub(answer)
-        gate = run_complexity_gate(answer, self.ledger.to_dict(), self.gate_config)  # gate the raw answer so secrets are caught
+        gate = run_complexity_gate(answer, self.ledger.to_dict(), self.gate_config)
         if self.stopped:
             status = "STOPPED"
         elif gate.passed and not problems:

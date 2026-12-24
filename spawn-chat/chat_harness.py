@@ -1,10 +1,9 @@
-"""SPAWN|(chat) v2.2 deterministic conversational harness.
+"""SPAWN|(chat) deterministic conversational harness (standalone SPAWN Agentic package).
 
-Implements and tests the three areas Zack flagged for SPAWN|(chat):
   1. resolve_instructions  - instruction hierarchy with explicit conflict detection + winning-rule trace
   2. select_context        - relevance + token-budget context selection (drops unrelated history)
-  3. evaluate_audit_policy - zero-token Complexity Gate instead of always-on LLM self-audit
-Imports shared logic from plasma_core (no duplicated guards/gate code).
+  3. evaluate_audit_policy - zero-token local output gate instead of always-on LLM self-audit
+Self-contained: helpers live in local_runtime.py. No plasma_core import.
 """
 import math
 import os
@@ -12,12 +11,10 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 
-from plasma_core.complexity_gate import run_complexity_gate  # noqa: E402
-from plasma_core.guards import scrub  # noqa: E402
+from local_runtime import run_complexity_gate, scrub  # noqa: E402
 
 PROMPT_PATH = os.path.join(HERE, "prompt.txt")
 
@@ -147,7 +144,7 @@ def audit_cost_tokens(draft, audit_output_tokens=None):
 
 
 def evaluate_audit_policy(draft, evidence=None, high_stakes=False, config=None, audit_output_tokens=None):
-    """Replace always-on LLM self-audit with the zero-token Python Complexity Gate.
+    """Replace always-on LLM self-audit with a zero-token local output gate.
 
     Model re-audit is triggered only when the gate fails or the task is flagged high-stakes.
     Returns policy decision, gate report, and token/char overhead vs always-on auditing.
@@ -158,7 +155,7 @@ def evaluate_audit_policy(draft, evidence=None, high_stakes=False, config=None, 
     policy = always_on if trigger else 0
     base_chars = len(AUDIT_INSTRUCTION) + 2 * len(draft)
     return {"gate_passed": gate.passed, "gate_failed": gate.to_dict()["failed"],
-            "gate_reasons": [r for c in gate.checks.values() for r in c.reasons],
+            "gate_reasons": [r for c in gate.checks.values() for r in c["reasons"]],
             "high_stakes": bool(high_stakes), "model_reaudit": trigger,
             "reason": ("gate failed" if not gate.passed else "high-stakes" if high_stakes else "gate passed"),
             "always_on_audit_tokens": always_on, "policy_audit_tokens": policy,
@@ -189,7 +186,7 @@ def build_prompt(task, history=(), instructions=(), budget_tokens=300, project=N
 
 
 def check_answer(answer, evidence=None, config=None):
-    """Pre-output gate for a chat answer (Complexity Gate + scrub)."""
+    """Pre-output gate for a chat answer (local gate + scrub)."""
     rep = run_complexity_gate(answer, evidence, config)
     clean, found = scrub(answer)
     return {"passed": rep.passed, "answer": clean, "gate": rep.to_dict(), "scrub_findings": found}
