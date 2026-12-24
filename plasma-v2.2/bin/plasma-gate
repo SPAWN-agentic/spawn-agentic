@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# SPAWN|plasma v2.2 CLI wrapper. Exit: 0 pass, 1 gate fail, 2 error.
+here="$(cd "$(dirname "$0")/.." && pwd)"
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m plasma_core "$@"
