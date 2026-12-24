@@ -14,6 +14,7 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 | Skill | What it does |
 |---|---|
 | [team-roster](bots/team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. |
+| [iterative-calibration](bots/iterative-calibration/SKILL.md) | Scores a work product against a fixed rubric over a few measured passes, logs each change, and stops on a hard rule. |
 | [SPAWN\|plasma](spawn-harnesses/plasma/SKILL.md) | Lean-token, high-quality working rules for any agent and new bot, plus the harness rules they run on: scoping, briefing helpers, verification, honesty, safety gates, and running the harness lean. |
 
 Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly published as `SPAWN|harness` (`harness`) and `core-principles`.
@@ -25,17 +26,17 @@ Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly publ
 | Package | Version | What it is |
 |---|---|---|
 | [plasma](spawn-harnesses/plasma/) | v2.1.2 | SPAWN\|plasma v2.1.2 harness: deterministic runtime hooks (`route`, `scrub`, `stop`, `verify`), the slim core skill, and 112 unit tests. Setup, commands, and configuration are in [spawn-harnesses/plasma/README.md](spawn-harnesses/plasma/README.md). |
-| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2 | Newer SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, and `spawn-sec-review`. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
+| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2 | Newer SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, `spawn-sec-review`, and five Galaxy mechanics. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
 | [spawn-chat](spawn-harnesses/spawn-chat/) | | Standalone conversational harness for general or weaker chat models. See [spawn-harnesses/spawn-chat/README.md](spawn-harnesses/spawn-chat/README.md). |
 | [spawn-lite](spawn-harnesses/spawn-lite/) | | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
 
 ## Bots
 
-[bots/](bots/) holds the single-skill bots and [team-roster](bots/team-roster/SKILL.md). See [bots/README.md](bots/README.md).
+[bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), and [iterative-calibration](bots/iterative-calibration/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture` and `spreadsheet-cleanup` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).
 
 ## Install
 
-Copy the folder's `SKILL.md` into your agent's skills directory, then fill in any placeholders. Or clone the repository:
+Copy the folder, including `SKILL.md` and any `scripts/` files, into your agent's skills directory, then fill in any placeholders. Or clone the repository:
 
 ```bash
 git clone https://github.com/SPAWN-agentic/spawn-agentic
