@@ -97,7 +97,8 @@ class TestPrompt(unittest.TestCase):
     def test_build_prompt(self):
         p = lr.build_prompt("say hi", facts=["app.py exists"])
         self.assertIn("FACTS:", p)
-        self.assertTrue(p.rstrip().endswith("say hi"))
+        # Task text is wrapped in untrusted-data delimiters and must still be present verbatim.
+        self.assertIn("<<<BEGIN UNTRUSTED TASK>>>\nsay hi\n<<<END UNTRUSTED TASK>>>", p)
 
 
 if __name__ == "__main__":

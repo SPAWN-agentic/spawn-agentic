@@ -16,7 +16,7 @@ run() {
   [ $rc -eq 0 ] || { fails=$((fails+1)); printf '%s\n' "$out"; }
 }
 echo "== SPAWN|plasma $(bin/plasma-gate version | awk '{print $2}') selfcheck $(date '+%Y-%m-%d %H:%M %Z')"
-for m in tests/test_complexity_gate.py tests/test_core.py packages/spawn-sec-review/tests/test_spawn_sec_review.py tests/test_bug_to_rule.py tests/test_modes.py tests/test_script_first_routine.py tests/test_sprint_pulse.py; do
+for m in tests/test_complexity_gate.py tests/test_core.py packages/spawn-sec-review/tests/test_spawn_sec_review.py tests/test_bug_to_rule.py tests/test_modes.py tests/test_script_first_routine.py tests/test_sprint_pulse.py tests/test_redteam_regressions.py; do
   run "$m" python3 -m unittest -v "$m"
 done
 
