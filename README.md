@@ -26,7 +26,7 @@ Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly publ
 | Package | Version | What it is |
 |---|---|---|
 | [plasma](spawn-harnesses/plasma/) | v2.1.2 | SPAWN\|plasma v2.1.2 harness: deterministic runtime hooks (`route`, `scrub`, `stop`, `verify`), the slim core skill, and 112 unit tests. Setup, commands, and configuration are in [spawn-harnesses/plasma/README.md](spawn-harnesses/plasma/README.md). |
-| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2 | Newer SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, and `spawn-sec-review`. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
+| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2 | Newer SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, `spawn-sec-review`, and five Galaxy mechanics. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
 | [spawn-chat](spawn-harnesses/spawn-chat/) | | Standalone conversational harness for general or weaker chat models. See [spawn-harnesses/spawn-chat/README.md](spawn-harnesses/spawn-chat/README.md). |
 | [spawn-lite](spawn-harnesses/spawn-lite/) | | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
 

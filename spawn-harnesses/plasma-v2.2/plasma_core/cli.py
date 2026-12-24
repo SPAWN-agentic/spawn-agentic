@@ -5,6 +5,10 @@
   hook     <pre-step|post-step|pre-output>   reads one JSON object on stdin, writes JSON
   scrub    < text                            prints scrubbed text; exit 1 if anything was redacted
   evidence --root DIR [--scan] [--out FILE] [-- CMD ...]   run CMD(s), record real results
+  mode     <spike|ship> [--evidence FILE] [--publish] [--tests-passed] [--leak-clean]
+           [--size-bytes N] [--size-cap N] [--tokens N] [--token-cap N] [--signoff]
+           (also: plasma-gate --mode spike|ship ...). spike never publishes; ship passes only with
+           tests passed, leak scan clean, size/token budgets within caps, and human sign-off.
   version
 Exit codes: 0 = pass, 1 = gate fail, 2 = error.
 """
@@ -91,6 +95,9 @@ def main(argv=None):
         print(__doc__)
         return 0 if argv else 2
     cmd, rest = argv[0], argv[1:]
+    if cmd == "mode" or cmd == "--mode":
+        from .modes import mode_main
+        return mode_main(argv if cmd == "--mode" else rest)
     if cmd == "version":
         print("SPAWN|plasma " + __version__)
         return 0
