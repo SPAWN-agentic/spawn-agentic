@@ -29,6 +29,7 @@ Note: `SPAWN|plasma` (`spawn-harnesses/plasma`) includes the rules formerly publ
 | [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2 | Newer SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, `spawn-sec-review`, and five Galaxy mechanics. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
 | [spawn-chat](spawn-harnesses/spawn-chat/) | | Standalone conversational harness for general or weaker chat models. See [spawn-harnesses/spawn-chat/README.md](spawn-harnesses/spawn-chat/README.md). |
 | [spawn-lite](spawn-harnesses/spawn-lite/) | | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
+| [winter](spawn-harnesses/winter/) | v1.0.0 | Standalone red-team smoke-test and security-review package for AI agents. Zero external network calls, deterministic smoke checks, and a static security scanner. MIT licensed. See [spawn-harnesses/winter/README.md](spawn-harnesses/winter/README.md). |
 
 ## Bots
 
