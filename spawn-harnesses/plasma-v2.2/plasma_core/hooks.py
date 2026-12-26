@@ -1,4 +1,4 @@
-"""plasma_core.hooks: deterministic pre-step / post-step / pre-output hook runner (strict JSON I/O).
+"""plasma_core.hooks: deterministic pre-step / post-step / pre-tool / pre-output hook runner (strict JSON I/O).
 
 Exit codes: 0 = pass, 1 = gate fail, 2 = error.
 Also keeps the v2.1.2 hook capabilities: router (first-match rule table) and schema + citation check.
@@ -10,6 +10,9 @@ Stages (JSON object in, JSON object out):
               -> repeat-error circuit breaker + budgets; fail (1) when it trips
   pre_output  {"text": str, "evidence"?: {...}, "config"?: {...}, "schema"?: {...}, "root"?: str}
               -> schema/citation check, Complexity Gate, then secret scrub of the emitted text
+  pre_tool    the proposed tool call, or {"call": {...}, "policy"?: {...}}
+              -> plasma_core.tool_gate.evaluate_tool_call; ok/passed = decision.allowed. The runtime must call
+              this BEFORE executing any tool and must supply "policy" itself (never from the model/caller).
 """
 import json
 import os
@@ -112,8 +115,35 @@ def pre_output(msg):
             "gate": rep.to_dict(), "text": clean, "scrub_findings": found}
 
 
+def pre_tool(msg):
+    """Pre-call tool boundary: evaluate the proposed tool call with tool_gate before the runtime executes it."""
+    from .tool_gate import evaluate_tool_call
+    # A flat pre-tool message (no "call" wrapper) is the call itself. A "policy" key on it is an
+    # untrusted inline policy override, so reject it (exit 2) instead of applying it.
+    # The wrapped form {"call": {...}, "policy": {...}} stays the runtime-supplied policy channel.
+    if "call" not in msg and "policy" in msg:
+        raise ValueError("flat pre-tool message must not contain a 'policy' key; "
+                         "policy is supplied by the runtime only in a wrapped call object")
+    if "call" in msg:
+        call, policy = msg["call"], msg.get("policy", {})
+        if not isinstance(call, dict):
+            raise ValueError("call must be a JSON object")
+    else:
+        call = {k: v for k, v in msg.items() if k != "policy"}
+        policy = msg.get("policy", {})
+    if policy is None:
+        policy = {}
+    if not isinstance(policy, dict):
+        raise ValueError("policy must be a JSON object")
+    dec = evaluate_tool_call(call, policy)
+    return {"stage": "pre_tool", "passed": dec.allowed, "ok": dec.allowed, "decision": dec.to_dict(),
+            "allowed": dec.allowed, "blocked_by": list(dec.blocked_by), "reasons": list(dec.reasons),
+            "requires_approval": dec.requires_approval, "category": dec.category}
+
+
 STAGES = {"pre_step": pre_step, "pre-step": pre_step, "post_step": post_step, "post-step": post_step,
-          "pre_output": pre_output, "pre-output": pre_output}
+          "pre_output": pre_output, "pre-output": pre_output,
+          "pre_tool": pre_tool, "pre-tool": pre_tool}
 
 
 def run_hook(stage, msg):

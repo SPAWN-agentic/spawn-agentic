@@ -32,18 +32,32 @@ def main(argv=None):
     g.add_argument("--auth-file", help="written-authorization scope JSON")
     ap.add_argument("--format", choices=("json", "text"), default="text")
     ap.add_argument("--no-fail-on-findings", action="store_true", help="exit 0 even with HIGH/CRITICAL findings")
+    ap.add_argument("--out", help="also write the formatted report to this file (parent dirs are created)")
+    ap.add_argument("--advisory-db", help="local advisory JSON file that replaces the built-in offline DB")
     a = ap.parse_args(argv)
     if a.target is None and not a.self_repo and not a.auth_file and argv is None and len(sys.argv) == 1:
         pass
-    res, code = reviewer.review(a.target, a.self_repo, a.auth_file)
+    res, code = reviewer.review(a.target, a.self_repo, a.auth_file, advisory_db=a.advisory_db)
     if code == 1 and a.no_fail_on_findings:
         code = 0
         res["exit_code"] = 0
     if a.format == "json":
-        json.dump(res, sys.stdout, indent=1, sort_keys=True)
-        sys.stdout.write("\n")
+        text = json.dumps(reviewer.to_report(res), indent=1, sort_keys=True) + "\n"
     else:
-        sys.stdout.write(reviewer.to_text(res))
+        text = reviewer.to_text(res)
+    sys.stdout.write(text)
+    if a.out:
+        try:
+            parent = os.path.dirname(os.path.abspath(a.out))
+            os.makedirs(parent, exist_ok=True)
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            json.dump({"tool": reviewer.TOOL, "refused": True, "code": "OUT_UNWRITABLE",
+                       "reason": "cannot write --out file: %s" % e.__class__.__name__, "exit_code": 2},
+                      sys.stdout, sort_keys=True)
+            sys.stdout.write("\n")
+            return 2
     return code
 
 

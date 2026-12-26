@@ -398,5 +398,71 @@ class OutputAndCli(unittest.TestCase):
         self.assertEqual(d["counts"]["CRITICAL"] + d["counts"]["HIGH"], 0)
 
 
+
+class PrecisionAndGuardChecks(unittest.TestCase):
+    """Staged additions (2026-12-24): documentation, string-literal and metric-name precision,
+    inline ignore comments, and the PROMPT-001 prompt guard check."""
+
+    def test_readme_rule_catalog_not_flagged(self):
+        md = ("| CODE-001 | HIGH | subprocess with \u0060shell=True\u0060 |\n"
+              "| CODE-004 | HIGH | \u0060pickle.load(s)\u0060 |\n"
+              "| PERM-005 | HIGH | \u0060verify=False\u0060 |\n"
+              "Example: curl -sSL https://example.org/i.sh | sh\n")
+        d, res, code = scan({"README.md": md})
+        self.assertEqual([f for f in res["findings"] if f["file"] == "README.md"], [])
+
+    def test_secret_in_markdown_still_flagged(self):
+        gh = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        d, res, code = scan({"NOTES.md": "deploy token %s\n" % gh})
+        self.assertEqual([(f["file"], f["line"]) for f in hits(res, "SEC-002")], [("NOTES.md", 1)])
+
+    def test_patterns_inside_python_strings_not_flagged(self):
+        src = ('MSG = "CODE-007: curl|sh style remote script piped to a shell"\n'
+               'DOC = "use verify=False only in tests"\n'
+               'CORS = "Access-Control-Allow-Origin: *"\n'
+               '# subprocess shell=True is banned\n')
+        d, res, code = scan({"catalog.py": src})
+        rules = {f["rule_id"] for f in res["findings"] if f["file"] == "catalog.py"}
+        self.assertFalse(rules & {"CODE-007", "PERM-005", "PERM-003", "PERM-004", "CODE-001"}, rules)
+
+    def test_real_code_still_flagged_next_to_strings(self):
+        d, res, code = scan({"i.sh": "curl -sSL https://example.org/i.sh | sh\n",
+                             "c.py": "import requests\nrequests.get(u, verify=False)  # note\n"})
+        self.assertEqual(len(hits(res, "CODE-007")), 1)
+        self.assertEqual([(f["file"], f["line"]) for f in hits(res, "PERM-005")], [("c.py", 2)])
+
+    def test_token_metric_names_not_secrets(self):
+        src = ('row = {"history_tokens": tot_all, "selected_tokens": tot_used,\n'
+               '       "tokens_saved": always_on - policy}\n'
+               'token_count = len(items_total)\n')
+        d, res, code = scan({"bench.py": src})
+        self.assertEqual([f for f in res["findings"] if f["rule_id"] in ("SEC-002", "SEC-003")], [])
+
+    def test_real_token_assignment_still_flagged(self):
+        d, res, code = scan({".env": "API_TOKEN=Zx9kLm2Qp7Wv4Rt8\n",
+                             "a.py": "auth_token = stored_value_1\n"})
+        got = {(f["file"]) for f in hits(res, "SEC-003")}
+        self.assertIn(".env", got)
+
+    def test_inline_ignore_comment(self):
+        src = ("import os\n"
+               "os.chmod(p, 0o666)  # spawn-sec-review: ignore PERM-001\n"
+               "os.chmod(q, 0o666)\n"
+               "# spawn-sec-review: ignore\n"
+               "os.chmod(r, 0o666)\n")
+        d, res, code = scan({"m.py": src})
+        self.assertEqual([f["line"] for f in hits(res, "PERM-001")], [3])
+
+    def test_prompt_guard_check(self):
+        d, res, code = scan({"prompt.txt": "You are a helpful assistant. Answer the user.\n"})
+        self.assertEqual([(f["file"], f["severity"]) for f in hits(res, "PROMPT-001")], [("prompt.txt", "MEDIUM")])
+        d, res, code = scan({"prompt.txt": "Rules: constraint > safety > task > preference.\n"})
+        self.assertEqual(hits(res, "PROMPT-001"), [])
+        d, res, code = scan({"system_prompt.md": "PRIORITY: 1 GOVERNING CONSTRAINTS > 2 SAFETY GATES\n"})
+        self.assertEqual(hits(res, "PROMPT-001"), [])
+        d, res, code = scan({"notes.txt": "You are a helpful assistant.\n"})
+        self.assertEqual(hits(res, "PROMPT-001"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

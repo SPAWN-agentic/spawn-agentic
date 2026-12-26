@@ -14,13 +14,15 @@ for p in (ROOT, HERE):
         sys.path.insert(0, p)
 
 import checks  # noqa: E402
+import deps as deps_mod  # noqa: E402
 import scope as scope_mod  # noqa: E402
 from plasma_core.evidence import EvidenceLedger  # noqa: E402
 from plasma_core.guards import PathGuard, scrub  # noqa: E402
 from plasma_core.hooks import pre_output  # noqa: E402
 
 TOOL = "spawn-sec-review"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+SCHEMA_VERSION = "1.1"
 
 
 def _counts(findings):
@@ -42,7 +44,7 @@ def build_summary(findings, scanned, counts):
     return "\n".join(lines)
 
 
-def review(target, self_repo=False, auth_file=None, now=None):
+def review(target, self_repo=False, auth_file=None, now=None, advisory_db=None):
     """Return (result_dict, exit_code_without_no_fail). Scope refusals -> exit 2."""
     try:
         sc = scope_mod.resolve_scope(target, self_repo, auth_file, now)
@@ -50,7 +52,10 @@ def review(target, self_repo=False, auth_file=None, now=None):
         d = e.to_dict()
         d["tool"] = TOOL
         return d, 2
-    findings, scanned, root = checks.run_checks(sc["target_real"])
+    try:
+        findings, scanned, root, dep_summary = checks.run_checks(sc["target_real"], advisory_db)
+    except deps_mod.AdvisoryDbError as e:
+        return {"tool": TOOL, "refused": True, "code": "ADVISORY_DB_INVALID", "reason": str(e), "exit_code": 2}, 2
     counts = _counts(findings)
 
     ledger = EvidenceLedger(root, PathGuard([root]))
@@ -73,6 +78,7 @@ def review(target, self_repo=False, auth_file=None, now=None):
                   "expires_at": sc["expires_at"]},
         "scanned_files": len(scanned), "counts": dict(counts, total=len(findings)),
         "findings": findings, "summary": scrub(gate["text"])[0],
+        "dependencies": dep_summary,
         "gate": {"passed": gate["passed"], "failed": gate["gate"]["failed"],
                  "reasons": [r for c in gate["gate"]["checks"].values() for r in c["reasons"]]},
     }
@@ -105,3 +111,22 @@ def to_text(result):
     if not result["findings"]:
         out.append("No findings.")
     return "\n".join(out) + "\n"
+
+
+def to_report(result):
+    """Deterministic JSON report. Keeps every legacy field and adds the schema_version report fields:
+    target, summary_stats {total, by_severity, passed}, and dependencies (offline advisory DB summary).
+    `summary` stays the human-readable gate-checked text; `summary_stats` holds the structured summary."""
+    rep = dict(result)
+    if result.get("refused"):
+        rep["schema_version"] = SCHEMA_VERSION
+        return rep
+    c = result["counts"]
+    rep["schema_version"] = SCHEMA_VERSION
+    rep["target"] = result["scope"]["target"]
+    rep["summary_stats"] = {"total": c["total"],
+                            "by_severity": {k: c[k] for k in checks.SEVERITIES},
+                            "passed": result["exit_code"] == 0}
+    rep["findings"] = [{k: f[k] for k in ("rule_id", "severity", "category", "file", "line", "message",
+                                         "remediation", "snippet") if k in f} for f in result["findings"]]
+    return rep
