@@ -472,7 +472,7 @@ class SplitSecretsPython(unittest.TestCase):
                     'api_key = prefix + suffix\n',
                     'username = prefix + "abcdefghijklmnop"\n',
                     'file_tail = "the end of the file contents here"\n',
-                    'k = "sk-proj-%s"\n' % TAIL):  # plain literal: left to SEC-002, not double-reported
+                    'k = "sk-proj-%s"\n' % TAIL):  # plain literal: left to SEC-002 so it is reported once
             self.check(src, expect=False)
 
 
@@ -679,7 +679,7 @@ class DependencyChecks(unittest.TestCase):
         self.assertEqual(d["dependencies"]["db"], "custom")
         self.assertEqual(d["dependencies"]["snapshot"], "custom-test")
         d = self.rules(files)
-        self.assertEqual(len(self.dep(d, "DEP-001")), 1)  # built-in flags pyyaml, not leftpad
+        self.assertEqual(len(self.dep(d, "DEP-001")), 1)  # built-in flags pyyaml only
         self.assertIn("CVE-2020-14343", self.dep(d, "DEP-001")[0]["message"])
 
     def test_bad_advisory_db_exit_2(self):

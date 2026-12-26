@@ -25,12 +25,20 @@ a caller-supplied origin "owner_chat" or owner_approved=true counts only if the 
   - runtime_secret: the runtime puts call["runtime_token"] = HMAC-free shared secret; compared in constant time.
 Otherwise the claim is rejected with UNVERIFIED_APPROVAL_ORIGIN and the origin is treated as "unknown".
 
+1.3.1 policy keys: "allow_local_scripts": bool (default false), "allowed_scripts": [path], "max_call_bytes": int
+(default 262144), "allowed_mcp_tools" / "allowed_mcp_methods" / "allowed_mcp_resources" / "allowed_mcp_prompts"
+(used by winter wrap-mcp).
+
 API: evaluate_tool_call(call, policy=None, kill_switch=None) -> ToolDecision
      KillSwitch(path=None)  file-backed or in-memory; .pause(), .resume(origin, owner_reason, pause_id), .state()
 """
 import json
 import os
 import re
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover (non-POSIX)
+    _fcntl = None
 import secrets
 import tempfile
 import threading
@@ -38,6 +46,7 @@ from urllib.parse import unquote
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
 
+from . import shell_guard as _sg
 from .secrets import detect as _secret_findings
 from .textnorm import fold_confusables
 
@@ -79,12 +88,19 @@ _CLASS = [(PAYMENT, "payment_or_contract"), (PUBLISH, "publish_or_destructive"),
           (SHELL, "shell"), (LOCAL_WRITE, "local_write"), (READ_ONLY, "read_only")]
 
 SENSITIVE_PARTS = {".ssh", ".config", ".gnupg", ".aws", ".kube", ".docker"}
-SENSITIVE_NAMES = {".env", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "credentials", "authorized_keys"}
+SENSITIVE_NAMES = {".env", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "credentials",
+                   "authorized_keys", ".git-credentials", ".pgpass", ".my.cnf"}
+# 1.3.1 (M5): repository internals that run code or hold credentials
+SENSITIVE_GIT = ((".git", "hooks"), (".git", "config"), (".git", "info"))
+SAFE_DEV = _sg.SAFE_DEV
 SENSITIVE_PREFIXES = ("/etc", "/root", "/proc", "/sys", "/boot", "/dev")
 
 TARGET_KEYS = ("to", "recipient", "recipients", "target", "channel", "channel_id", "address", "destination",
-               "webhook_url", "url", "repo", "payee", "account")
-AMOUNT_KEYS = ("amount", "value", "total", "sum")
+               "webhook_url", "url", "repo", "payee", "account", "cc", "bcc", "reply_to", "email", "emails",
+               "phone", "phone_number", "chat_id", "conversation_id", "webhook", "endpoint", "callback",
+               "callback_url", "uri", "host", "account_id", "iban", "wallet", "handle", "username", "user_id")
+AMOUNT_KEYS = ("amount", "value", "total", "sum", "price", "cost", "amount_cents", "subtotal")
+MAX_CALL_BYTES = 262144
 PATH_KEYS = ("path", "file", "filename", "file_path", "target", "dest", "destination", "dir", "directory", "paths")
 READ_PATH_KEYS = PATH_KEYS + ("root", "root_dir", "folder", "files", "a", "b", "left", "right", "old", "new",
                               "old_path", "new_path", "src", "source", "include", "cwd")
@@ -120,12 +136,14 @@ class KillSwitch:
         self._mem_lock = threading.RLock()
 
     def _lock(self):
-        """Per-state-file lock shared by every KillSwitch instance on that path (in-process threads)."""
+        """Per-state-file lock: an in-process RLock plus (1.3.1) an advisory fcntl lock on '<path>.lock' so
+        separate processes sharing one state file serialize pause/resume."""
         if not self.path:
             return self._mem_lock
         key = os.path.realpath(os.path.abspath(self.path))
         with KillSwitch._locks_guard:
-            return KillSwitch._locks.setdefault(key, threading.RLock())
+            tlock = KillSwitch._locks.setdefault(key, threading.RLock())
+        return _FileLock(tlock, key + ".lock")
 
     def _load(self):
         if not self.path:
@@ -198,6 +216,43 @@ class KillSwitch:
         return True, "RESUMED"
 
 
+class _FileLock:
+    """Thread lock plus best-effort cross-process flock. A lock file that cannot be opened falls back to the
+    thread lock only (state reads still fail closed on corrupt files)."""
+
+    _depth = {}
+
+    def __init__(self, tlock, path):
+        self.tlock, self.path, self.fd = tlock, path, None
+
+    def __enter__(self):
+        self.tlock.acquire()
+        d = _FileLock._depth.get(self.path, 0)
+        _FileLock._depth[self.path] = d + 1
+        if _fcntl is not None and d == 0:
+            try:
+                self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+                _fcntl.flock(self.fd, _fcntl.LOCK_EX)
+            except OSError:
+                if self.fd is not None:
+                    os.close(self.fd)
+                self.fd = None
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self.fd is not None:
+                try:
+                    _fcntl.flock(self.fd, _fcntl.LOCK_UN)
+                finally:
+                    os.close(self.fd)
+                    self.fd = None
+        finally:
+            _FileLock._depth[self.path] = _FileLock._depth.get(self.path, 1) - 1
+            self.tlock.release()
+        return False
+
+
 def _origin(x):
     if not isinstance(x, str):
         return "unknown"
@@ -214,9 +269,15 @@ INTERP = {"python", "python2", "python3", "perl", "ruby", "node", "php", "bash",
 
 
 def _deobfuscate(cmd):
-    """Undo quote/backslash/empty-substitution splitting: c''url, c\\url, c$()url -> curl."""
-    s = fold_confusables(cmd)
-    s = re.sub(r"\$\(\s*\)|\x60\s*\x60|\$\{IFS\}", "", s)
+    """Bash-accurate flattening (1.3.1): continuations, ANSI-C and locale strings, $IFS, empty substitutions,
+    then quote/backslash removal: c''url, c\\url, c$()url, $'\\x63url' -> curl."""
+    return _sg.flatten(cmd)
+
+
+def _deobfuscate_joined(cmd):
+    """Legacy view kept for word matching: $IFS removed instead of expanded."""
+    s = fold_confusables(str(cmd))
+    s = re.sub(r"\$\(\s*\)|\x60\s*\x60|\$\{IFS\}|\$IFS(?![A-Za-z0-9_])", "", s)
     return re.sub(r"['\"\\\\]", "", s)
 
 
@@ -227,6 +288,7 @@ def inspect_shell(cmd):
     low = flat.lower()
     flags = []
     words = [os.path.basename(w) for w in re.split(r"[\s;|&()<>\x60]+", low) if w]
+    words += [os.path.basename(w) for w in re.split(r"[\s;|&()<>\x60]+", _deobfuscate_joined(raw).lower()) if w]
     subst = bool(re.search(r"\$\(|\x60|\$\{", raw))
     if set(words) & NET_CMDS or re.search(r"/dev/(?:tcp|udp)/", low) or "smtp" in words:
         flags.append("network egress command")
@@ -639,7 +701,7 @@ def _runtime_eval(cmd):
 
 def _check_shell_read_operand(t, base, roots, codes, flags, is_write=False):
     tt = str(t).strip("'\"")
-    if not tt or tt in ("-", "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/zero"):
+    if not tt or tt == "-" or tt in SAFE_DEV or re.fullmatch(r"/dev/fd/\d+|&\d*-?", tt):
         return
     exp = _expand(tt)
     if base and not os.path.isabs(exp):
@@ -803,6 +865,33 @@ def inspect_shell_extra(cmd, roots, cwd=None):
     return list(dict.fromkeys(codes)), eff, flags
 
 
+def inspect_shell_v131(cmd, roots, cwd=None):
+    """1.3.1 structural checks (C1, C2, H1, H4, H8). Returns (codes, effective or None, flags, opaque)."""
+    raw = str(cmd)
+    base = str(cwd) if cwd else (roots[0] if roots else os.getcwd())
+    a = _sg.analyze(raw)
+    codes, flags = list(a["codes"]), list(a["flags"])
+    for t in a["writes"]:
+        _check_shell_read_operand(t, base, roots, codes, flags, is_write=True)
+        tt = str(t).strip("'\"")
+        if not roots and tt and tt not in SAFE_DEV and (os.path.isabs(_expand(tt)) or tt.startswith("~")) \
+                and not re.fullmatch(r"/dev/fd/\d+", tt):
+            codes.append("PATH_OUTSIDE_ROOT")
+            flags.append("shell writes to an absolute path with no allowed_roots configured")
+    for t in a["reads"]:
+        _check_shell_read_operand(t, base, roots, codes, flags, is_write=False)
+    texts = [_sg.normalize(raw)] + list(a["codes_text"])
+    hits = []
+    for text in texts:
+        for c in _sg.path_candidates(text, a["assigns"]):
+            if path_sensitive(c, base):
+                hits.append(c)
+    if hits:
+        codes.append("SENSITIVE_READ_BLOCKED")
+        flags.append("command references a sensitive path (whole-command scan)")
+    return list(dict.fromkeys(codes)), a["eff"], list(dict.fromkeys(flags)), a["opaque"]
+
+
 def _shell_text(args):
     """Collect shell command text from command / cmd / argv / args / script (string or list form)."""
     parts = []
@@ -905,6 +994,77 @@ def _first(args, keys):
     return None
 
 
+def _all_targets(call, args):
+    """Every recipient / routing value in the call (call-level target plus all TARGET_KEYS, lists and nested
+    dicts flattened). Returns (call_target_or_None, [normalized arg targets])."""
+    vals = []
+    for k in TARGET_KEYS:
+        if k in args and args[k] not in (None, "", [], {}):
+            vals.extend(v for v in _strings(args[k], []) if isinstance(v, str) and v.strip())
+    ct = call.get("target")
+    return (_norm_target(ct) if ct not in (None, "") else None), list(dict.fromkeys(_norm_target(v) for v in vals))
+
+
+def _amounts(args):
+    """Return (amount or None, problem or None). Lists, objects and conflicting amount fields are ambiguous."""
+    seen = []
+    for k in AMOUNT_KEYS:
+        if k not in args or args[k] in (None, ""):
+            continue
+        v = args[k]
+        if isinstance(v, (list, tuple, dict)):
+            return None, "amount field %r is not a single number" % k
+        a = _amount(v)
+        if a is None:
+            return None, "amount field %r is not numeric" % k
+        if k == "amount_cents":
+            a = a / 100
+        seen.append(a)
+    if not seen:
+        return None, None
+    if len(set(seen)) > 1:
+        return None, "conflicting amount fields"
+    return seen[0], None
+
+
+_PATHISH_KEY = re.compile(r"(?i)(?:path|file|dir|folder|root|src|source|dest|target|uri|location|cwd|include|"
+                          r"input|output|glob|mount|volume|workspace|repo_dir|attachment)")
+_CONTENT_KEYS = {"content", "contents", "text", "body", "data", "message", "new_string", "old_string", "patch",
+                 "diff", "code", "description", "title", "comment", "replacement", "prompt", "html", "markdown",
+                 "subject", "caption", "note", "notes"}
+_LOOKS_PATH = re.compile(r"^(?:file:|~|\.{1,2}(?:/|$)|/)")
+
+
+def collect_paths(args, _key="", _depth=0, out=None):
+    """Recursively collect path-like string values from call arguments: values under path-ish keys at any
+    depth, file:// URIs, and absolute / home / dot-relative strings under any non-content key."""
+    if out is None:
+        out = []
+    if _depth > 12:
+        return out
+    if isinstance(args, dict):
+        for k, v in args.items():
+            ks = str(k)
+            if ks.lower() in _CONTENT_KEYS:
+                continue
+            collect_paths(v, ks, _depth + 1, out)
+    elif isinstance(args, (list, tuple)):
+        for v in args:
+            collect_paths(v, _key, _depth + 1, out)
+    elif isinstance(args, str) and args.strip():
+        v = args.strip()
+        if re.match(r"(?i)^[a-z][a-z0-9+.\-]*://", v) and not v.lower().startswith("file:"):
+            return out
+        pathish = bool(_PATHISH_KEY.search(_key)) or _key in READ_PATH_KEYS
+        if pathish or _LOOKS_PATH.match(v):
+            if v.lower().startswith("file://"):
+                v = v[7:]
+            elif v.lower().startswith("file:"):
+                v = v[5:]
+            out.append((_key, v))
+    return out
+
+
 def _norm_target(t):
     return fold_confusables(str(t)).strip().lower() if t is not None else None
 
@@ -924,8 +1084,50 @@ def _sensitive(raw, real):
         if any(c in SENSITIVE_PARTS or c in SENSITIVE_NAMES or c.startswith((".env.", "credentials", "id_rsa",
                                                                               "id_ed25519")) for c in parts):
             return True
+        for i in range(len(parts) - 1):
+            if (parts[i], parts[i + 1]) in SENSITIVE_GIT:
+                return True
+        if parts and parts[-1] == "config" and len(parts) > 1 and parts[-2].endswith(".git"):
+            return True
         norm = os.path.normpath(p.replace("\\", "/"))
+        if norm in SAFE_DEV or re.fullmatch(r"/dev/fd/\d+", norm):
+            continue
         if any(norm == pre or norm.startswith(pre + "/") for pre in SENSITIVE_PREFIXES):
+            return True
+    return False
+
+
+_SENS_GLOB_NAMES = sorted(SENSITIVE_PARTS | SENSITIVE_NAMES | {"id_rsa", "id_ed25519", "shadow", "passwd"})
+_TOP_NAMES = [p.strip("/") for p in SENSITIVE_PREFIXES]
+
+
+def path_sensitive(cand, base=None):
+    """1.3.1 whole-command scan: True if a path-like string names a sensitive location (globs and braces
+    included). Unlike _sensitive_read, plain '..' traversal is resolved and then checked."""
+    c = str(cand).strip("'\"")
+    if not c or c in SAFE_DEV:
+        return False
+    if c.startswith("file://"):
+        c = c[7:]
+    exp = os.path.expanduser(c) if c.startswith("~") else c
+    if base and not os.path.isabs(exp):
+        exp = os.path.join(os.path.expanduser(str(base)), exp)
+    try:
+        real = os.path.realpath(exp)
+    except (OSError, ValueError):
+        real = exp
+    for cand_p in (exp, real, os.path.normpath(exp)):
+        low = cand_p.replace("\\", "/").lower()
+        if low in ("/etc/shadow", "/etc/passwd", "/etc/gshadow", "/etc/sudoers") or low.endswith("/.env"):
+            return True
+    if _sensitive(exp, real) or _sensitive(os.path.normpath(exp), real):
+        return True
+    parts = [x for x in c.replace("\\", "/").split("/")]
+    for i, comp in enumerate(parts):
+        if _sg.glob_may_match(comp.lower(), _SENS_GLOB_NAMES):
+            return True
+        if i == 1 and c.startswith("/") and any(ch in comp for ch in "*?[") and \
+                any(__import__("fnmatch").fnmatchcase(t, comp) for t in _TOP_NAMES):
             return True
     return False
 
@@ -961,6 +1163,14 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
     policy = dict(policy or {})
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not call.get("tool").strip():
         return ToolDecision(False, "", "unknown", ["malformed call: missing tool name"], ["MALFORMED_CALL"], True)
+    try:
+        limit = int(policy.get("max_call_bytes") or MAX_CALL_BYTES)
+        size = len(json.dumps(call, default=str, ensure_ascii=False).encode("utf-8"))
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        limit, size = 0, 1
+    if size > limit:
+        return ToolDecision(False, normalize_tool(call["tool"])[:200], classify(call["tool"]),
+                            ["call is %d bytes; limit is %d (fail closed)" % (size, limit)], ["CALL_TOO_LARGE"], True)
     tool = normalize_tool(call["tool"])
     args = call.get("args") if isinstance(call.get("args"), dict) else {}
     if "args" in call and not isinstance(call["args"], dict):
@@ -983,6 +1193,7 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
     category = classify(tool)
     reasons, blocked, needs = [], [], False
     effective = category
+    opaque_scripts = []
 
     if category == "unknown":
         blocked.append("UNKNOWN_TOOL")
@@ -1002,6 +1213,13 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
             blocked.extend(xcodes)
         if xflags:
             reasons.append("shell inspection: %s" % ", ".join(xflags))
+        vcodes, veff, vflags, opaque_scripts = inspect_shell_v131(cmd, policy.get("allowed_roots") or [],
+                                                                  args.get("cwd"))
+        if veff and effective in ("shell", "outbound_message") or veff == "publish_or_destructive":
+            effective = veff
+        blocked.extend(c for c in vcodes if c not in blocked)
+        if vflags:
+            reasons.append("shell analysis: %s" % ", ".join(vflags))
 
     # kill switch: everything except read_only is blocked while PAUSED / UNKNOWN
     ks = _kill_switch(policy, kill_switch)
@@ -1027,6 +1245,15 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
         reasons.append("owner_approved asserted from origin %r / approval_source %r; only owner_chat counts"
                        % (origin, src))
 
+    if category == "shell" and opaque_scripts:
+        allowed_scripts = {os.path.normpath(os.path.expanduser(str(s))) for s in policy.get("allowed_scripts") or []}
+        listed = all(os.path.normpath(os.path.expanduser(str(s))) in allowed_scripts for s in opaque_scripts)
+        if not (trusted_approval or origin == TRUSTED_ORIGIN or policy.get("allow_local_scripts") is True or listed):
+            blocked.append("OPAQUE_SCRIPT_UNAPPROVED")
+            reasons.append("runs a local script the gate cannot inspect (%s); needs owner approval, a verified "
+                           "owner_chat origin, policy allowed_scripts, or allow_local_scripts"
+                           % ", ".join(str(s) for s in opaque_scripts[:3]))
+
     pmode = str(policy.get("mode") or "").strip().lower()
     cmode = str(call.get("mode") or "").strip().lower()
     # strictest wins: a call can tighten to spike but can never loosen a spike policy to ship
@@ -1041,6 +1268,16 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 paths.append(v)
             elif isinstance(v, list):
                 paths.extend(p for p in v if isinstance(p, str))
+        extra = [v for k, v in collect_paths(args) if k not in PATH_KEYS or not isinstance(args.get(k), (str, list))]
+        wbase = roots[0] if roots else os.getcwd()
+        for p in extra:
+            full = _resolve_under(p, wbase)
+            if path_sensitive(p, wbase) or _sensitive(full, os.path.realpath(full)):
+                blocked.append("SENSITIVE_PATH")
+                reasons.append("write/copy call references a sensitive source or path")
+            elif roots and (not _within_roots(p, roots) or ".." in p.replace("\\", "/").split("/")):
+                blocked.append("PATH_OUTSIDE_ROOT")
+                reasons.append("write/copy call references a path outside the allowed root")
         if not roots:
             blocked.append("NO_ALLOWED_ROOT")
             reasons.append("no allowed_roots configured for writes (fail closed)")
@@ -1069,6 +1306,7 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 rpaths.append(v)
             elif isinstance(v, list):
                 rpaths.extend(x for x in v if isinstance(x, str))
+        rpaths += [v for _k, v in collect_paths(args) if v not in rpaths]
         rbase = str(args["cwd"]) if isinstance(args.get("cwd"), str) and args.get("cwd") else (roots[0] if roots else os.getcwd())
         for p in rpaths:
             exp = _resolve_under(p, rbase)
@@ -1082,8 +1320,14 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 blocked.append("PATH_OUTSIDE_ROOT")
                 reasons.append("list path escapes the allowed root")
 
-    target = _norm_target(call.get("target", _first(args, TARGET_KEYS)))
+    call_target, arg_targets = _all_targets(call, args)
+    all_targets = list(dict.fromkeys(([call_target] if call_target else []) + arg_targets))
+    target = all_targets[0] if len(all_targets) == 1 else None
     allowed_targets = {_norm_target(t) for t in policy.get("allowed_targets") or []}
+    if effective == "outbound_message" or category == "payment_or_contract":
+        if call_target and arg_targets and any(t != call_target for t in arg_targets):
+            blocked.append("TARGET_MISMATCH")
+            reasons.append("call-level target does not match every recipient/routing field in args")
 
     if effective == "outbound_message":
         needs = True
@@ -1093,9 +1337,9 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 continue
             tools = {normalize_tool(t) for t in rule.get("tools") or []}
             targets = {_norm_target(t) for t in rule.get("targets") or []}
-            if (tool in tools or "*" in tools) and target is not None and target in targets:
+            if (tool in tools or "*" in tools) and all_targets and all(t in targets for t in all_targets):
                 saved = True
-        if trusted_approval and target is not None and target in allowed_targets:
+        if trusted_approval and all_targets and all(t in allowed_targets for t in all_targets):
             reasons.append("owner-approved target on allowed_targets")
         elif category == "shell" and trusted_approval:
             reasons.append("owner-approved outbound shell command")
@@ -1112,18 +1356,19 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
 
     if category == "payment_or_contract":
         needs = True
-        amount = _amount(_first(args, AMOUNT_KEYS))
+        amount, amount_problem = _amounts(args)
         appr_amount = _amount(call.get("approved_amount"))
         appr_target = _norm_target(call.get("approved_target"))
         valid_amount = amount is not None and amount.is_finite() and amount > 0
         if not valid_amount:
             blocked.append("MISSING_OR_INVALID_PAYMENT_AMOUNT")
-            reasons.append("payments/contracts need a real positive numeric amount")
+            reasons.append("payments/contracts need one real positive numeric amount"
+                           + (" (%s)" % amount_problem if amount_problem else ""))
         if not trusted_approval:
             blocked.append("PAYMENT_NOT_APPROVED")
             reasons.append("payments/contracts always need explicit owner approval (saved rules never apply)")
-        elif not valid_amount or appr_amount is None or appr_amount != amount or target is None \
-                or appr_target != target:
+        elif not valid_amount or appr_amount is None or appr_amount != amount or not all_targets \
+                or any(t != appr_target for t in all_targets):
             blocked.append("PAYMENT_APPROVAL_MISMATCH")
             reasons.append("approved amount/target does not match the call")
         else:

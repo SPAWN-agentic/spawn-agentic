@@ -9,7 +9,7 @@ For authorized local review. Catches credentials that no single source fragment 
     high-entropy tail held in a tail/part-named variable while a provider prefix fragment is assigned
     in the same file.
 Findings never carry the reconstructed value: only the rule id, secret kind, file, line and a redacted
-preview such as "sk-...[REDACTED]". Heuristic, not data-flow analysis (see README limits).
+preview such as "sk-...[REDACTED]". Heuristic only; no data-flow analysis (see README limits).
 """
 import ast
 import base64
