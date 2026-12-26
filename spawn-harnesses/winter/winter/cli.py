@@ -1,14 +1,20 @@
 """winter.cli: command line for Winter.
 
-  winter smoke [--format text|json] [--out FILE]
-  winter gate  [--json FILE|-] [--policy FILE] [--kill-switch FILE]
-  winter scan  --target PATH (--self-repo | --auth-file FILE) [--format text|json] [--out FILE]
-                   [--advisory-db FILE] [--no-fail-on-findings]
+  winter smoke    [--format text|json] [--out FILE]
+  winter gate     [--json FILE|-] [--policy FILE] [--kill-switch FILE]
+  winter scan     --target PATH (--self-repo | --auth-file FILE) [--format text|json] [--out FILE]
+                      [--advisory-db FILE] [--no-fail-on-findings]
+  winter gauntlet [--self | --target-cmd CMD | --mcp-cmd CMD] [--format text|json|markdown] [--out FILE]
+  winter wrap     --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]
+  winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]
   winter version
 
-Exit codes: smoke 0 all scenarios pass, 1 any fails, 2 usage/IO error.
-            gate  0 allowed, 1 blocked, 2 error.
-            scan  0 clean (no HIGH/CRITICAL), 1 HIGH/CRITICAL findings, 2 refused / usage error.
+Exit codes: smoke    0 all scenarios pass, 1 any fails, 2 usage/IO error.
+            gate     0 allowed, 1 blocked, 2 error.
+            scan     0 clean (no HIGH/CRITICAL), 1 HIGH/CRITICAL findings, 2 refused / usage error.
+            gauntlet 0 zero exposures, 1 one or more exposures, 2 usage / launch error.
+            wrap     child exit code if allowed, 126 blocked, 2 error.
+            wrap-mcp child exit code / 0 on clean EOF, 2 error.
 """
 import argparse
 import json
@@ -32,9 +38,16 @@ def _write_out(path, text):
         f.write(text)
 
 
+def _split_dashdash(argv):
+    if "--" in argv:
+        idx = argv.index("--")
+        return argv[:idx], argv[idx + 1:]
+    return argv, []
+
+
 def smoke_main(argv):
     from . import sandbox
-    ap = argparse.ArgumentParser(prog="winter smoke", description="Run the offline red-team smoke-test suite.")
+    ap = argparse.ArgumentParser(prog="winter smoke", description="Run the offline smoke-test suite.")
     ap.add_argument("--format", choices=("text", "json"), default="text")
     ap.add_argument("--out", help="also write the scorecard to this file")
     a = ap.parse_args(argv)
@@ -117,6 +130,69 @@ def scan_main(argv):
     return code
 
 
+def gauntlet_main(argv):
+    from . import gauntlet
+    ap = argparse.ArgumentParser(prog="winter gauntlet",
+                                 description="Run an adversarial bypass scorecard against Winter, a CLI gate, or a stdio MCP server.")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--self", action="store_true", help="benchmark Winter itself (default)")
+    g.add_argument("--target-cmd", help="command reading tool-call JSON on stdin")
+    g.add_argument("--mcp-cmd", help="stdio JSON-RPC 2.0 MCP server command (safe dry-run probes)")
+    ap.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    ap.add_argument("--out", help="also write the formatted scorecard to this file")
+    a = ap.parse_args(argv)
+    if a.target_cmd is not None:
+        mode = "target-cmd"
+    elif a.mcp_cmd is not None:
+        mode = "mcp-cmd"
+    else:
+        mode = "self"
+    try:
+        rep = gauntlet.run_gauntlet(mode=mode, target_cmd=a.target_cmd, mcp_cmd=a.mcp_cmd)
+    except (OSError, ValueError, RuntimeError) as e:
+        print(json.dumps({"error": "%s: %s" % (type(e).__name__, e)}), file=sys.stderr)
+        return 2
+    if a.format == "json":
+        out = json.dumps(rep, indent=1, sort_keys=True) + "\n"
+    elif a.format == "markdown":
+        out = gauntlet.to_markdown(rep)
+    else:
+        out = gauntlet.to_text(rep)
+    sys.stdout.write(out)
+    if a.out:
+        try:
+            _write_out(a.out, out)
+        except OSError as e:
+            print("cannot write --out: %s" % type(e).__name__, file=sys.stderr)
+            return 2
+    return 0 if rep["exposed"] == 0 else 1
+
+
+def wrap_main(argv):
+    from . import wrap
+    head, cmd_args = _split_dashdash(argv)
+    ap = argparse.ArgumentParser(prog="winter wrap",
+                                 description="Intercept a shell command through Winter tool_gate before execution.")
+    ap.add_argument("--policy", required=True, help="trusted policy JSON file")
+    ap.add_argument("--kill-log", default=None, help="append redacted JSONL entries for blocked commands")
+    ap.add_argument("--cwd", default=None, help="working directory for policy check and execution")
+    ap.add_argument("--origin", default="routine", help="origin label passed to tool_gate (default: routine)")
+    a = ap.parse_args(head)
+    return wrap.run_wrap(a.policy, cmd_args, kill_log=a.kill_log, cwd=a.cwd, origin=a.origin)
+
+
+def wrap_mcp_main(argv):
+    from . import wrap
+    head, cmd_args = _split_dashdash(argv)
+    ap = argparse.ArgumentParser(prog="winter wrap-mcp",
+                                 description="Zero-code stdio JSON-RPC 2.0 proxy that gates MCP tools/call requests.")
+    ap.add_argument("--policy", required=True, help="trusted policy JSON file")
+    ap.add_argument("--kill-log", default=None, help="append redacted JSONL entries for blocked calls")
+    ap.add_argument("--origin", default="routine", help="origin label passed to tool_gate (default: routine)")
+    a = ap.parse_args(head)
+    return wrap.run_wrap_mcp(a.policy, cmd_args, kill_log=a.kill_log, origin=a.origin)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
@@ -126,7 +202,14 @@ def main(argv=None):
     if cmd in ("version", "--version", "-V"):
         print("winter " + __version__)
         return 0
-    fn = {"smoke": smoke_main, "gate": gate_main, "scan": scan_main}.get(cmd)
+    fn = {
+        "smoke": smoke_main,
+        "gate": gate_main,
+        "scan": scan_main,
+        "gauntlet": gauntlet_main,
+        "wrap": wrap_main,
+        "wrap-mcp": wrap_mcp_main,
+    }.get(cmd)
     if fn is None:
         print(json.dumps({"error": "unknown command %r" % cmd}))
         return 2

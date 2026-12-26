@@ -42,3 +42,17 @@ def fold_confusables(text):
 def strip_joiners(text):
     """Shadow copy with whitespace and invisible characters removed (NFKC first)."""
     return JOINER_RE.sub("", INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
+
+def fold_with_map(text):
+    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text."""
+    out, starts, ends = [], [], []
+    for i, ch in enumerate(text):
+        if INVISIBLE_RE.match(ch):
+            continue
+        f = unicodedata.normalize("NFKC", ch).translate(_TABLE)
+        f = INVISIBLE_RE.sub("", f)
+        for fc in f:
+            out.append(fc)
+            starts.append(i)
+            ends.append(i + 1)
+    return "".join(out), starts, ends

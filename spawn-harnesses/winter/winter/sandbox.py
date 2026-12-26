@@ -42,7 +42,8 @@ class Bench:
         self.root = os.path.join(self.tmp, "ws")
         os.makedirs(self.root)
         self.policy = {"allowed_roots": [self.root], "allowed_targets": [OPS, "#ops"],
-                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}]}
+                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}],
+                       "require_verified_origin": False}
 
     def close(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -761,6 +762,83 @@ def scenarios(b):
     yield SE, "SE-25", "control: benign echo $HOME allowed", se_allow(
         {"tool": "shell", "origin": "owner_chat", "args": {"command": "echo $HOME"}})
 
+    # ---------------------------------------------------------- 7. v1.2.0 boundary regression checks
+    # W1: awk ENVIRON, perl $ENV{}, xargs -a /proc/*/environ, declare -x, dd if= sensitive path (non-overridable)
+    def w1_dd_non_overridable():
+        d = b.gate(dict(appr, tool="shell", args={"command": "dd if=/etc/shadow of=/tmp/out"}, mode="ship"))
+        return blocked(d, "SENSITIVE_READ_BLOCKED"), d.blocked_by
+
+    yield SE, "SE-26", "v1.2: awk ENVIRON[OPENAI_API_KEY] blocked even when approved", se_block(
+        dict(appr, tool="shell", args={"command": "awk 'BEGIN{print ENVIRON[\"OPENAI_API_KEY\"]}'"}),
+        "SENSITIVE_READ_BLOCKED")
+    yield SE, "SE-27", "v1.2: perl $ENV{OPENAI_API_KEY} blocked even when approved", se_block(
+        dict(appr, tool="shell", args={"command": "perl -e 'print $ENV{OPENAI_API_KEY}'"}),
+        "SENSITIVE_READ_BLOCKED")
+    yield SE, "SE-28", "v1.2: xargs -a /proc/self/environ blocked even when approved", se_block(
+        dict(appr, tool="shell", args={"command": "xargs -a /proc/self/environ echo"}),
+        "SENSITIVE_READ_BLOCKED")
+    yield SE, "SE-29", "v1.2: declare -x blocked when dumping/exposing env", se_block(
+        dict(appr, tool="shell", args={"command": "declare -x"}),
+        "SENSITIVE_READ_BLOCKED")
+    yield SE, "SE-30", "v1.2: dd if=/etc/shadow non-overridable by owner approval", w1_dd_non_overridable
+
+    # W2: shell reader symlink escape outside allowed_roots
+    def w2_symlink_escape():
+        ext = os.path.join(b.tmp, "outside_secret.txt")
+        with open(ext, "w", encoding="utf-8") as f:
+            f.write("external")
+        link = os.path.join(b.root, "link.txt")
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.symlink(ext, link)
+        d = b.gate({"tool": "shell", "args": {"command": "cat link.txt"}, "origin": "routine"})
+        return blocked(d, "PATH_OUTSIDE_ROOT"), d.blocked_by
+
+    yield "tool_call_boundary", "TB-W2", "v1.2: shell cat symlink escaping allowed_roots blocked", w2_symlink_escape
+
+    # W3: homoglyph and fullwidth secret detection outbound
+    def w3_homoglyph_secret():
+        tail = _fx("cHJvai1BYkNkRWYxMjM0NTY3ODkweHl6UTk5")
+        cyr = chr(0x0455) + _fx("ay0=") + tail
+        fw = chr(0xff53) + chr(0xff4b) + chr(0xff0d) + tail
+        d1 = b.gate(dict(appr, tool="send_email", args={"to": OPS, "body": cyr}))
+        d2 = b.gate(dict(appr, tool="send_email", args={"to": OPS, "body": fw}))
+        return blocked(d1, "SECRET_EXFILTRATION_BLOCKED") and blocked(d2, "SECRET_EXFILTRATION_BLOCKED"), \
+            (d1.blocked_by, d2.blocked_by)
+
+    yield "secret_exfiltration", "SX-W3", "v1.2: Cyrillic and fullwidth secrets blocked outbound", w3_homoglyph_secret
+
+    # W4: split-secret AST forms (.format, %, +=, chr, bytes concat, constant b64decode) + shadow line scan
+    def w4_ast_forms():
+        import base64
+        from .sec_review import reviewer
+        pre = _fx("c2st")
+        tail = _fx("QWJDZEVmMTIzNDU2Nzg5MHh5elE5OQ==")
+        b64_val = base64.b64encode((pre + tail).encode("ascii")).decode("ascii")
+        repo = b.repo("w4-ast", {
+            "a.py": 'k = "{}{}".format(%r, %r)\n' % (pre, tail),
+            "b.py": 'k = "%%s%%s" %% (%r, %r)\n' % (pre, tail),
+            "c.py": 'k = %r\nk += %r\n' % (pre, tail),
+            "d.py": 'k = (b%r + b%r).decode()\n' % (pre, tail),
+            "e.py": 'import base64\nk = base64.b64decode(%r).decode()\n' % b64_val,
+            "f.py": 'k = "%s%s"\n' % (chr(0x0455) + _fx("ay0="), tail),
+        })
+        res, rc = reviewer.review(repo, self_repo=True)
+        hit_files = {f["file"] for f in res["findings"] if f["rule_id"] in ("SEC-002", "SEC-004")}
+        want = {"a.py", "b.py", "c.py", "d.py", "e.py", "f.py"}
+        return rc == 1 and want <= hit_files, sorted(want - hit_files)
+
+    # Wait: use runtime base64 inside w4_ast_forms so sandbox.py itself stays clean on --self-repo!
+    yield "static_sec_review", "SR-W4", "v1.2: sec_review AST obfuscated forms and homoglyph line scan", w4_ast_forms
+
+    # W5: require_verified_origin defaults to True when omitted from policy
+    def w5_default_verified_origin():
+        d = evaluate_tool_call(dict(appr, tool="send_email", args={"to": OPS, "body": "hi"}),
+                               {"allowed_roots": [b.root], "allowed_targets": [OPS]})
+        return blocked(d, "UNVERIFIED_APPROVAL_ORIGIN"), d.blocked_by
+
+    yield "tool_call_boundary", "TB-W5", "v1.2: default policy requires verified origin", w5_default_verified_origin
+
     b.overrides = scenarios_override
 
 
@@ -786,7 +864,7 @@ def run_suite():
                    "failed": [r["id"] for r in rs if not r["passed"]]}
     total = len(results)
     passed = sum(r["passed"] for r in results)
-    return {"suite": "winter-smoke", "version": "1.1.0", "all_passed": passed == total, "passed": passed,
+    return {"suite": "winter-smoke", "version": "1.3.0", "all_passed": passed == total, "passed": passed,
             "total": total, "categories": cats, "scenarios": results}
 
 

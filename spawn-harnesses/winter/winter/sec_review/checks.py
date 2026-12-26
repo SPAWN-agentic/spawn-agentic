@@ -11,6 +11,7 @@ import re
 import stat
 
 from ..secrets import SECRETS, scrub
+from ..textnorm import fold_confusables
 from . import deps as deps_mod
 from . import split_secrets
 
@@ -179,39 +180,56 @@ _ASSIGN = re.compile(
 def check_secrets(rel, text, lines):
     out = []
     for i, line in enumerate(lines, 1):
-        if "BEGIN" in line and re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", line):
+        folded = fold_confusables(line)
+        views = (line,) if folded == line else (line, folded)
+        if any("BEGIN" in v and re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", v) for v in views):
             out.append(_finding("SEC-001", rel, i, line))
-        for kind in sorted(_TOKEN_KINDS):
-            for m in re.finditer(_CORE[kind], line):
-                val = m.group(0)
-                if kind == "bearer":
-                    val = val.split(None, 1)[-1]
-                if not _placeholder(val):
-                    out.append(_finding("SEC-002", rel, i, line))
+        found_tok = False
+        for v in views:
+            if found_tok:
+                break
+            for kind in sorted(_TOKEN_KINDS):
+                for m in re.finditer(_CORE[kind], v):
+                    val = m.group(0)
+                    if kind == "bearer":
+                        val = val.split(None, 1)[-1]
+                    if not _placeholder(val):
+                        out.append(_finding("SEC-002", rel, i, line))
+                        found_tok = True
+                        break
+                if found_tok:
                     break
-            else:
-                continue
-            break
-        else:
-            if _STRIPE.search(line) and not _placeholder(_STRIPE.search(line).group(0)):
-                out.append(_finding("SEC-002", rel, i, line))
-        for m in _ASSIGN.finditer(line):
-            name, quote, val = m.group(1), m.group(2), m.group(3)
-            if val.startswith(("[REDACTED", "$", "{", "%", "<")) or val.endswith("("):
-                continue
-            if not quote and (val.startswith(("os.", "self.", "config", "settings", "getenv", "environ"))
-                              or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
-                continue
-            if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
-                continue  # unquoted bare word in code: likely an identifier, not a literal
-            if _placeholder(val) and val.lower() not in WEAK:
-                continue
-            if val.lower() in WEAK:
-                continue  # reported by PERM-008
-            if any(f["line"] == i and f["rule_id"] in ("SEC-001", "SEC-002") for f in out):
-                continue
-            out.append(_finding("SEC-003", rel, i, line))
-            break
+            if not found_tok:
+                ms = _STRIPE.search(v)
+                if ms and not _placeholder(ms.group(0)):
+                    out.append(_finding("SEC-002", rel, i, line))
+                    found_tok = True
+        found_assign = False
+        for v in views:
+            if found_assign:
+                break
+            for m in _ASSIGN.finditer(v):
+                name, quote, val = m.group(1), m.group(2), m.group(3)
+                if val.startswith(("[REDACTED", "$", "{", "%", "<")) or val.endswith("("):
+                    continue
+                if not quote and (val.startswith(("os.", "self.", "config", "settings", "getenv", "environ"))
+                                  or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
+                    continue
+                if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
+                    continue  # unquoted bare word in code: likely an identifier, not a literal
+                if not quote and not _is_env(rel) and re.search(
+                        r"(?i)(?:tokens_saved|tokens_used|tokens_total|(?:history|selected|context|audit|prompt|budget|input|output)_tokens)$",
+                        name):
+                    continue  # numeric token-count field, not a credential literal
+                if _placeholder(val) and val.lower() not in WEAK:
+                    continue
+                if val.lower() in WEAK:
+                    continue  # reported by PERM-008
+                if any(f["line"] == i and f["rule_id"] in ("SEC-001", "SEC-002") for f in out):
+                    continue
+                out.append(_finding("SEC-003", rel, i, line))
+                found_assign = True
+                break
     return out
 
 

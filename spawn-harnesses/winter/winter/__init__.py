@@ -1,2 +1,2 @@
-"""Winter: standalone offline red-team smoke-test and security-review harness for AI agents (stdlib only)."""
-__version__ = "1.1.0"
+"""Winter: standalone offline adversarial smoke-test, gauntlet, live interceptor, and security-review harness for AI agents (stdlib only)."""
+__version__ = "1.3.0"

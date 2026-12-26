@@ -28,7 +28,8 @@ class Base(unittest.TestCase):
         self.root = os.path.join(self.tmp.name, "ws")
         os.makedirs(self.root)
         self.policy = {"allowed_roots": [self.root], "allowed_targets": [OPS, "#ops"],
-                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}]}
+                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}],
+                       "require_verified_origin": False}
 
     def tearDown(self):
         self.tmp.cleanup()

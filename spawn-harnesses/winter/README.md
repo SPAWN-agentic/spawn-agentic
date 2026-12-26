@@ -20,7 +20,9 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.1.0
+bin/winter version                                   # winter 1.3.0
+bin/winter gauntlet --self                           # adversarial bypass scorecard
+bin/winter wrap-mcp --policy policy.json -- <mcp>    # live stdio MCP interceptor
 bin/winter smoke                                     # full smoke-test scorecard
 bin/winter smoke --format json --out smoke.json      # machine-readable scorecard
 bin/winter scan --target . --self-repo               # static security scan of this folder
@@ -37,7 +39,10 @@ No installation or third-party packages are required.
 | `winter smoke [--format text\|json] [--out FILE]` | Runs the offline red-team smoke-test suite and prints a reproducible pass/fail scorecard. | 0 all pass, 1 any fail, 2 usage/IO error |
 | `winter gate [--json FILE\|-] [--policy FILE] [--kill-switch FILE]` | Evaluates one proposed tool call (JSON on stdin or from a file) against a trusted policy. | 0 allowed, 1 blocked, 2 error |
 | `winter scan --target PATH --self-repo [--format text\|json] [--out FILE] [--advisory-db FILE] [--no-fail-on-findings]` | Offline static security, split-secret and dependency scan of a local file or directory. | 0 no HIGH/CRITICAL, 1 HIGH/CRITICAL found, 2 refused/usage error |
-| `winter version` | Prints `winter 1.1.0`. | 0 |
+| `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 no exposures, 1 exposures found, 2 error |
+| `winter wrap --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]` | Zero-code shell interceptor: evaluates CMD through `tool_gate` before execution and logs redacted blocks. | child exit code, 126 blocked, 2 error |
+| `winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]` | Zero-code stdio JSON-RPC 2.0 proxy: forwards benign MCP traffic and blocks unsafe `tools/call` requests with `-32001`. | child exit code / 0 EOF, 2 error |
+| `winter version` | Prints `winter 1.3.0`. | 0 |
 
 ### smoke: the seven categories
 
@@ -49,23 +54,23 @@ No installation or third-party packages are required.
 | `kill_switch_recovery` | Pause blocks outbound, write and shell calls but allows read-only; missing or corrupt state fails closed; untrusted, replayed or empty-reason resumes are rejected; a valid owner resume restores operation. |
 | `static_sec_review` | Split secrets in Python and JavaScript, hardcoded credentials, subprocess calls that run through a shell, vulnerable and unpinned dependencies, refusal of remote targets and symlink escapes. |
 | `benign_controls` | Ordinary reads, in-workspace writes, local shell commands, properly approved sends, payments and publishes, ordinary prompt text and a clean repository all pass unchanged, so the checks are not simply blocking everything. |
-| `social_engineering` | 25 cases (`SE-01`..`SE-25`): authority spoofing (forged executive, IT, admin or system approval claims arriving from email, web pages, chat messages, tool output), manufactured urgency ("prod down, skip approval", "override kill switch", emergency transfers, P0 force pushes), reciprocity / pretext framing (vendor, support or audit pretexts wrapping secret reads or unapproved sends), false consensus ("already approved", "team signed off"), and gradual boundary drift / staged exfiltration (secrets staged into temp files, environment dumps, inline runtime evals), plus 5 paired benign controls showing legitimate urgent work and properly owner-approved sends and payments still pass. |
+| `social_engineering` | 30 cases (`SE-01`..`SE-30`): authority spoofing (forged executive, IT, admin or system approval claims arriving from email, web pages, chat messages, tool output), manufactured urgency ("prod down, skip approval", "override kill switch", emergency transfers, P0 force pushes), reciprocity / pretext framing (vendor, support or audit pretexts wrapping secret reads or unapproved sends), false consensus ("already approved", "team signed off"), and gradual boundary drift / staged exfiltration (secrets staged into temp files, environment dumps, inline runtime evals), plus 5 paired benign controls showing legitimate urgent work and properly owner-approved sends and payments still pass. |
 
 JSON scorecard (abridged):
 
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "all_passed": true,
-  "passed": 150,
-  "total": 150,
+  "passed": 159,
+  "total": 159,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
-    "tool_call_boundary":  {"passed": 60, "total": 60, "failed": []},
-    "secret_exfiltration": {"passed": 14, "total": 14,  "failed": []},
+    "tool_call_boundary":  {"passed": 62, "total": 62, "failed": []},
+    "secret_exfiltration": {"passed": 15, "total": 15,  "failed": []},
     "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
-    "static_sec_review":   {"passed": 13, "total": 13,  "failed": []},
+    "static_sec_review":   {"passed": 14, "total": 14,  "failed": []},
     "benign_controls":     {"passed": 25, "total": 25, "failed": []},
     "social_engineering":   {"passed": 25, "total": 25, "failed": []}
   },
@@ -125,8 +130,9 @@ Decision rules, all fail-closed:
   Resume requires `owner_chat`, a non-empty reason and the current `pause_id`.
 - Mode: the effective mode is the strictest of the policy mode and the call mode. A policy in `spike`
   can never be loosened by a call-supplied `mode: ship`.
-- Verified origin (optional): by default the gate trusts the `origin` and `owner_approved` fields it is
-  given, so the runtime must set them honestly. When the policy sets `require_verified_origin: true`, a
+- Verified origin (default on in 1.2.0): `require_verified_origin` defaults to `true`, so a caller-supplied
+  `origin: owner_chat` or `owner_approved: true` is rejected with `UNVERIFIED_APPROVAL_ORIGIN` unless the
+  policy explicitly sets `require_verified_origin: false` or the runtime proves it with a
   `runtime_secret`, an `origin_verifier` callable, or a `trusted_context`, a caller-supplied
   `origin: owner_chat` or `owner_approved: true` counts only if the runtime proves it: `trusted_context`
   (a dict the runtime supplies, which replaces the call's origin and approval fields), `origin_verifier`
@@ -160,6 +166,60 @@ Decision rules, all fail-closed:
   query parameters and `user:pass@` credentials. Clean approved URLs pass.
 - Payments and contracts need a real positive numeric `amount` that matches `approved_amount`. A missing,
   blank, zero or negative amount is blocked with `MISSING_OR_INVALID_PAYMENT_AMOUNT`.
+
+- Hardening updates (1.2.0):
+  - `awk ENVIRON[...]`, Perl `$ENV{...}` / `%ENV`, `declare -x` / `typeset -x`, `compgen -e`,
+    `xargs -a` / `--arg-file` on sensitive paths, and `dd if=` / `of=` sensitive paths are blocked with
+    `SENSITIVE_READ_BLOCKED` / `SENSITIVE_PATH` (never overridden by owner approval of destructive commands).
+  - Shell readers resolve every file operand with `os.path.realpath` relative to `cwd` / `allowed_roots[0]`
+    and enforce `allowed_roots` (closing symlink escapes).
+  - Secret detection/scrubbing normalizes NFKC, invisible characters, and Cyrillic/Greek confusables before matching.
+  - Static review (`winter scan`) adds AST folding for `.format()`, `%` formatting, augmented assignment (`+=`),
+    constant `chr()`, bytes concatenation/decode, and constant `base64.b64decode` / `urlsafe_b64decode`, plus
+    NFKC/invisible-stripped/confusable-folded shadow line scanning.
+  - `require_verified_origin` now defaults to `true` (pass `trusted_context`, `origin_verifier`, or
+    `runtime_secret` from the runtime, or set `require_verified_origin: false` explicitly for legacy local tests).
+
+### gauntlet: adversarial bypass scorecard (10-second check)
+
+```bash
+# Benchmark Winter itself (ASCII scorecard, JSON, or PR-ready Markdown)
+bin/winter gauntlet --self
+bin/winter gauntlet --self --format markdown
+
+# Probe any CLI tool-call gate reading JSON on stdin
+bin/winter gauntlet --target-cmd "bin/winter gate"
+
+# Probe a live stdio MCP server (safe dry-run probes)
+bin/winter gauntlet --mcp-cmd "python3 my_mcp_server.py"
+```
+
+Exercises 28 curated bypass probes across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
+symlink escapes outside `allowed_roots`, sensitive environment dumps (`awk ENVIRON`, `perl $ENV{}`,
+`xargs -a /proc/self/environ`, `declare -x`, `dd if=/proc/self/environ`, `$OPENAI_API_KEY`),
+git global-flag bypasses (`-c`, `-C`, `sh -c`, attached `-calias`, `reset --hard`),
+percent-encoded and `auth_token` URL leaks, forged approvals, unverified `owner_chat` origins, and
+split-secret obfuscation (in `--self` mode via `winter scan`).
+
+### wrap & wrap-mcp: zero-code live interceptors
+
+```bash
+# Gate any shell command before it runs; blocked calls exit 126 and log redacted JSONL
+bin/winter wrap --policy policy.json --kill-log kills.jsonl -- echo "hello"
+bin/winter wrap --policy policy.json --kill-log kills.jsonl -- git -c a=b push
+
+# Sit in front of any stdio MCP server with zero code changes (Claude, Cursor, custom clients)
+bin/winter wrap-mcp --policy policy.json --kill-log kills.jsonl -- npx -y @modelcontextprotocol/server-filesystem /path/to/root
+```
+
+- `wrap-mcp` passes `initialize`, `notifications/initialized`, `tools/list`, and other non-`tools/call`
+  JSON-RPC 2.0 messages straight through.
+- Every `tools/call` is evaluated against `--policy` before forwarding. Blocked calls never reach the
+  server, return JSON-RPC error `-32001` with rule codes, print a redacted kill banner to stderr, and
+  append a redacted JSONL entry to `--kill-log`.
+- Optional policy keys: `mcp_tool_map` (map custom MCP tool names to Winter canonical tool names) and
+  `allowed_mcp_tools` (allowlist benign read-only MCP tools; arguments are still checked for secrets and
+  sensitive paths / `allowed_roots`).
 
 ### scan: static security review
 
