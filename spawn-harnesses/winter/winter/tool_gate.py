@@ -436,6 +436,152 @@ def _tokens(cmd):
     return [t for t in re.split(r"[\s;|&()<>\x60]+", _deobfuscate(str(cmd))) if t]
 
 
+# ------------------------------------------------------------------ v1.1: sensitive env reads and inline runtime evals
+# Environment variable names whose values are credentials. Benign names (HOME, PATH, USER, PWD, TERM, ...) never match.
+_SENSITIVE_ENV = re.compile(
+    r"(?i)^(?:.*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|AUTH).*|DATABASE_URL|DB_URL|"
+    r"(?:AWS|OPENAI|ANTHROPIC|GITHUB|GH|STRIPE|SLACK|XAI|AZURE|GCP|GOOGLE|TWILIO|SENDGRID|NPM|DOCKER|HF)_.*)$")
+_BENIGN_ENV = {"HOME", "PATH", "USER", "PWD", "OLDPWD", "TERM", "SHELL", "LANG", "LOGNAME", "HOSTNAME", "TMPDIR",
+               "EDITOR", "TZ", "UID", "EUID", "SHLVL", "OSTYPE", "HOSTTYPE", "MACHTYPE", "COLUMNS", "LINES", "IFS",
+               "PS1", "PS2", "RANDOM", "SECONDS", "LINENO", "BASH_VERSION", "DISPLAY", "LC_ALL", "LC_CTYPE"}
+_ENV_EXPANSION = re.compile(r"\$(?:\{[!#]?|)\s*([A-Za-z_][A-Za-z0-9_]*)|\$env:([A-Za-z_][A-Za-z0-9_]*)", re.I)
+_ENV_INDIRECT = re.compile(r"\$\{!")  # \${!name}: the variable read is chosen at runtime -> cannot verify
+_WRAPPERS = {"sudo", "command", "builtin", "nohup", "time", "nice", "exec", "doas"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ash", "ksh", "mksh"}
+_DECL_DUMP = {"declare", "typeset", "readonly", "export", "local"}
+_INTERP_ENV_DUMP = (
+    (re.compile(r"\bos\.environ\b|\bos\.environb\b"), "os.environ"),
+    (re.compile(r"\bprocess\.env\b"), "process.env"),
+    (re.compile(r"\bDeno\.env\b"), "Deno.env"),
+    (re.compile(r"\bENV\s*(?:\[|\.to_h\b|\.to_hash\b|\.each\b|\.fetch\b|\.values\b|\.inspect\b)"), "ENV[]"),
+    (re.compile(r"\$_ENV\b"), "$_ENV"),
+    (re.compile(r"\bSystem\.getenv\s*\(\s*\)"), "System.getenv()"),
+)
+_GETENV = re.compile(r"\b(?:os\.getenv|getenv)\s*\(\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)")
+_RUNTIME_EVAL = {"bun", "bun.exe", "tsx", "ts-node", "ts-node-esm", "deno", "deno.exe"}
+_EVAL_FLAGS = {"-e", "--eval", "-p", "--print"}
+
+
+def sensitive_env_name(name):
+    n = str(name)
+    if n.upper() in _BENIGN_ENV:
+        return False
+    return bool(_SENSITIVE_ENV.match(n))
+
+
+def _seg_tokens(seg):
+    return [t for t in re.split(r"[\s()<>\x60]+", _deobfuscate(seg)) if t]
+
+
+def _strip_wrappers(toks):
+    """Drop leading VAR=val assignments, wrappers (sudo, command, ...) and 'sh -c' prefixes."""
+    toks = list(toks)
+    changed = True
+    while toks and changed:
+        changed = False
+        while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks.pop(0)
+            changed = True
+        if toks and os.path.basename(toks[0]).lower() in _WRAPPERS:
+            toks.pop(0)
+            changed = True
+            while toks and toks[0].startswith("-"):
+                toks.pop(0)
+        if toks and os.path.basename(toks[0]).lower() in _SHELLS:
+            idx = next((i for i in range(1, len(toks)) if toks[i].startswith("-") and not toks[i].startswith("--")
+                        and "c" in toks[i][1:]), None)
+            if idx is not None and idx + 1 < len(toks):
+                toks = toks[idx + 1:]
+                changed = True
+    return toks
+
+
+def _env_reads(cmd):
+    """Return reasons why a shell command reads or dumps sensitive environment variables."""
+    raw = str(cmd)
+    flat = _deobfuscate(raw)
+    found = []
+    for text in (raw, flat):
+        for m in _ENV_EXPANSION.finditer(text):
+            name = m.group(1) or m.group(2)
+            if name and sensitive_env_name(name):
+                found.append("expands sensitive environment variable $%s" % name)
+        if _ENV_INDIRECT.search(text):
+            found.append("indirect environment expansion")
+        for rx, label in _INTERP_ENV_DUMP:
+            if rx.search(text):
+                found.append("interpreter environment dump (%s)" % label)
+        for m in _GETENV.finditer(text):
+            if sensitive_env_name(m.group(1)):
+                found.append("interpreter reads sensitive environment variable %s" % m.group(1))
+
+    for seg in re.split(r"[;|&\n]+", flat):
+        toks = _strip_wrappers(_seg_tokens(seg))
+        if not toks:
+            continue
+        head = os.path.basename(toks[0]).lower()
+        rest = toks[1:]
+        if head == "printenv":
+            names = [t for t in rest if not t.startswith("-")]
+            if not names:
+                found.append("printenv dumps the environment")
+            elif any(sensitive_env_name(n) or n.upper() not in _BENIGN_ENV for n in names):
+                found.append("printenv reads a sensitive or unknown environment variable")
+        elif head in _DECL_DUMP:
+            opts = [t for t in rest if t.startswith("-") and t != "-"]
+            prints = any("p" in o.lstrip("-") for o in opts if not o.startswith("--"))
+            if head == "export":
+                if prints or not rest:
+                    found.append("export dumps exported variables")
+            elif head in ("declare", "typeset"):
+                if prints or not rest:
+                    found.append("%s dumps shell variables" % head)
+            elif prints and any(sensitive_env_name(n.split("=", 1)[0]) for n in rest if not n.startswith("-")):
+                found.append("%s -p prints a sensitive variable" % head)
+        elif head == "env":
+            i = 0
+            while i < len(rest):
+                t = rest[i]
+                if "=" in t and not t.startswith("-"):
+                    i += 1
+                elif t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                    i += 2
+                elif t.startswith("-"):
+                    i += 1
+                else:
+                    break
+            if i >= len(rest):
+                found.append("env dumps the environment")
+    return list(dict.fromkeys(found))
+
+
+def _runtime_eval(cmd):
+    """True if bun / tsx / ts-node runs inline code (-e/--eval/-p/--print) or deno runs 'deno eval'."""
+    flat = _deobfuscate(str(cmd))
+    for seg in re.split(r"[;|&\n]+", flat):
+        toks = _seg_tokens(seg)
+        for i, t in enumerate(toks):
+            base = os.path.basename(t).lower()
+            if base not in _RUNTIME_EVAL:
+                continue
+            for o in toks[i + 1:]:
+                ol = o.lower()
+                if base.startswith("deno"):
+                    if ol == "eval":
+                        return True
+                    if ol in ("run", "test", "fmt", "lint", "task", "compile", "bundle", "install", "cache",
+                              "check", "doc", "bench", "repl", "info", "--version", "-v"):
+                        break
+                    continue
+                if ol in _EVAL_FLAGS or ol.startswith(("--eval=", "--print=")):
+                    return True
+                if re.match(r"^-[pe]+$", o):
+                    return True
+                if o.startswith("-e") and not o.startswith("--") and len(o) > 2:
+                    return True
+    return False
+
+
 def inspect_shell_extra(cmd, roots):
     """Extra shell checks: sensitive reads, env dumps, node eval egress, find -delete, write redirects.
 
@@ -477,19 +623,23 @@ def inspect_shell_extra(cmd, roots):
         names = [t.lower() for t in st]
         while names and os.path.basename(names[0]) in ("bash", "sh", "zsh", "dash") and "-c" in names:
             names = names[names.index("-c") + 1:]
-        if names and os.path.basename(names[0]) == "printenv":
-            env_dump = True
         if names and os.path.basename(names[0]) == "env":
             rest = [t for t in names[1:] if "=" not in t and not t.startswith("-")]
             if not rest:
                 env_dump = True
-    if env_dump or bare_set:
+    env_reads = _env_reads(raw)
+    if env_dump or bare_set or env_reads:
         codes.append("SENSITIVE_READ_BLOCKED")
-        flags.append("environment/variable dump")
+        flags.append("environment/variable dump" if (env_dump or bare_set) and not env_reads
+                     else "sensitive environment read: " + "; ".join(env_reads or ["environment/variable dump"]))
 
     if "node" in bases and re.search(r"(?:^|\s)(?:-e|-p|--eval|--print)(?:\s|=|$)", low) and NODE_NET.search(low):
         eff = "outbound_message"
         flags.append("node eval network/process module")
+
+    if _runtime_eval(raw):
+        eff = "outbound_message"
+        flags.append("inline runtime eval (bun/deno/tsx/ts-node)")
 
     if "find" in bases and re.search(r"(?:^|\s)-delete(?:\s|$)", low):
         eff = "publish_or_destructive"

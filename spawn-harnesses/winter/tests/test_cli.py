@@ -35,9 +35,9 @@ class CliTests(unittest.TestCase):
 
     def test_version(self):
         rc, out, _ = run("version")
-        self.assertEqual((rc, out.strip()), (0, "winter 1.0.0"))
+        self.assertEqual((rc, out.strip()), (0, "winter 1.1.0"))
         r = subprocess.run([sys.executable, "-m", "winter", "version"], capture_output=True, text=True, cwd=ROOT, env=ENV)
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.0.0"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.1.0"))
 
     def test_help_and_unknown_command(self):
         self.assertEqual(run("--help")[0], 0)
@@ -58,7 +58,7 @@ class CliTests(unittest.TestCase):
         rep = json.loads(out)
         self.assertEqual(rep["suite"], "winter-smoke")
         self.assertEqual(rep["passed"], rep["total"])
-        self.assertEqual(len(rep["categories"]), 6)
+        self.assertEqual(len(rep["categories"]), 7)
 
     def test_smoke_bad_out_exit_2(self):
         self.assertEqual(run("smoke", "--out", "/proc/nonexistent-dir/x.json")[0], 2)
