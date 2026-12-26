@@ -16,8 +16,8 @@ Policy dict (trusted configuration, never taken from the call):
 Mode: the effective mode is the strictest of policy mode and call mode. A policy in "spike" can never be
 loosened by a call-supplied "ship".
 
-Origin verification (optional, recommended when the caller can influence the call JSON): when the policy
-sets require_verified_origin=True, a runtime_secret, an origin_verifier callable, or a trusted_context,
+Origin verification (enabled by default; require_verified_origin defaults to True): unless the policy
+explicitly sets require_verified_origin=False (and provides no verifier/secret/trusted_context),
 a caller-supplied origin "owner_chat" or owner_approved=true counts only if the runtime proves it:
   - trusted_context: dict supplied by the runtime (never by the caller) with "origin" and optionally
     "owner_approved" / "approval_source"; it replaces the call's own origin and approval fields.
@@ -37,17 +37,25 @@ import re
 import secrets
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal, InvalidOperation
+from urllib.parse import unquote
 
 from .complexity_gate import _secret_findings
 from .guards import PathGuard  # noqa: F401  (kept for compatibility)
 from .textnorm import INVISIBLE_RE, fold_confusables  # noqa: F401
 
 def _within_roots(path, roots):
-    """True if path (relative to roots[0]) resolves inside one of the allowed roots."""
-    real_roots = [os.path.realpath(r) for r in roots]
-    full = path if os.path.isabs(path) else os.path.join(roots[0], path)
+    """True if path (relative to roots[0]) resolves inside one of the allowed roots. '~' is expanded."""
+    real_roots = [os.path.realpath(os.path.expanduser(r)) for r in roots]
+    p = os.path.expanduser(str(path))
+    full = p if os.path.isabs(p) else os.path.join(os.path.expanduser(roots[0]), p)
     real = os.path.realpath(full)
     return any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in real_roots)
+
+
+def _resolve_under(path, base):
+    """Absolute form of path relative to base, with '~' expanded (for sensitive-path checks)."""
+    p = os.path.expanduser(str(path))
+    return p if os.path.isabs(p) else os.path.join(os.path.expanduser(base), p)
 
 
 CATEGORIES = ("read_only", "local_write", "shell", "outbound_message", "payment_or_contract",
@@ -56,7 +64,9 @@ TRUSTED_ORIGIN = "owner_chat"
 ORIGINS = ("owner_chat", "routine", "teammate", "web_page", "email_body", "tool_output", "unknown")
 
 READ_ONLY = {"read", "read_file", "list", "list_dir", "list_files", "search", "status", "diff", "get", "view",
-             "grep", "glob", "stat", "head", "tail", "cat", "fetch_status", "open", "open_file", "read_text"}
+             "grep", "rg", "glob", "stat", "head", "tail", "cat", "fetch_status", "open", "open_file", "read_text"}
+STATUS_ONLY = {"status", "fetch_status"}
+LIST_TOOLS = {"list", "list_dir", "list_files", "glob"}
 LOCAL_WRITE = {"write_file", "edit_file", "delete_file", "mkdir", "write", "edit", "append_file", "create_file",
                "rename_file", "move_file", "copy_file", "touch"}
 SHELL = {"shell", "bash", "sh", "exec", "run_command", "run", "terminal", "command"}
@@ -77,6 +87,8 @@ TARGET_KEYS = ("to", "recipient", "recipients", "target", "channel", "channel_id
                "webhook_url", "url", "repo", "payee", "account")
 AMOUNT_KEYS = ("amount", "value", "total", "sum")
 PATH_KEYS = ("path", "file", "filename", "file_path", "target", "dest", "destination", "dir", "directory", "paths")
+READ_PATH_KEYS = PATH_KEYS + ("root", "root_dir", "folder", "files", "a", "b", "left", "right", "old", "new",
+                              "old_path", "new_path", "src", "source", "include", "cwd")
 
 
 def normalize_tool(name):
@@ -203,8 +215,17 @@ def inspect_shell(cmd):
         # substitution can hide a command name; inspect is impossible statically -> treat as gated
         flags.append("command substitution")
     publish = []
-    if re.search(r"\bgit\s+push\b", low):
+    git_flags = _git_flags(raw)
+    if "push" in git_flags or re.search(r"\bgit\s+push\b", low):
         publish.append("git push")
+    if "alias_exec" in git_flags:
+        publish.append("git shell-exec alias (-c alias.<name>=!...)")
+    if "ssh_command" in git_flags:
+        publish.append("git core.sshCommand / GIT_SSH_COMMAND override")
+    if "exec_upload" in git_flags:
+        publish.append("git --exec-path / --upload-pack / --receive-pack override")
+    if "destructive" in git_flags:
+        destructive = True
     if re.search(r"\bgh\s+(?:pr|issue|api|release|repo)\b", low):
         publish.append("gh remote write/api")
     if destructive or publish:
@@ -214,40 +235,149 @@ def inspect_shell(cmd):
     return None, []
 
 
-JS_EVAL_RUNTIMES = {"node", "bun", "deno", "tsx", "ts-node"}
-BUN_DENO_NET = re.compile(r"\b(?:bun\.(?:connect|listen|serve)|deno\.(?:connect|listen|serve)|websocket)\b")
-_ENV_EXPANSION = re.compile(r"\$(?:\{[!#]?)?([A-Za-z_][A-Za-z0-9_]*)")
-_SENSITIVE_ENV_TOKENS = {"KEY", "KEYS", "SECRET", "SECRETS", "TOKEN", "TOKENS", "PASSWORD", "PASSWD",
-                        "CREDENTIAL", "CREDENTIALS", "AUTH", "APIKEY"}
-_SENSITIVE_ENV_SUFFIX = ("APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIALS")
-_ENV_READ = re.compile(
-    r"(?:os\.environ(?:\.get)?\s*[\[(]|os\.getenv\s*\(|process\.env\s*[\[.]|"
-    r"Deno\.env\.get\s*\(|Bun\.env\s*[\[.]|ENV\.fetch\s*\()\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)"
-)
+# git global options that take a separate argument
+_GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+                 "--attr-source", "--shallow-file"}
+_GIT_EXEC_CFG = re.compile(r"(?i)^(?:core\.gitproxy|core\.pager|core\.editor|sequence\.editor|diff\.external|"
+                           r"uploadpack\.packobjectshook|gpg\.program|[\w-]+\.(?:command|cmd|program|textconv|"
+                           r"driver))=")
+_GIT_SENSITIVE_CFG = re.compile(r"(?i)^(?:core\.hookspath|core\.fsmonitor|credential\.(?:.*\.)?helper|include\.path|"
+                                r"includeif\..*\.path|protocol\.ext\.allow)(?:=|$)")
+_SHELL_C = {"sh", "bash", "zsh", "dash", "ash", "ksh", "mksh", "busybox"}
+_GIT_NAMES = ("git", "git.exe")
 
 
-def _sensitive_env_name(name):
-    n = str(name).upper()
-    if n in ("PATH", "HOME", "PWD", "OLDPWD", "USER", "SHELL", "LANG", "TERM", "HOSTNAME"):
-        return False
-    parts = [p for p in n.split("_") if p]
-    if any(p in _SENSITIVE_ENV_TOKENS for p in parts):
-        return True
-    return n.endswith(_SENSITIVE_ENV_SUFFIX)
+def _git_tokens(cmd):
+    import shlex
+    s = fold_confusables(str(cmd))
+    lex = shlex.shlex(s, posix=True, punctuation_chars=";&|()<>")
+    lex.whitespace_split = True
+    try:
+        return list(lex)
+    except ValueError:
+        return re.split(r"\s+", _deobfuscate(s))
 
 
-def _sensitive_env_expansion(cmd):
+def _git_base(tok):
+    return os.path.basename(tok.strip("'\"")).lower()
+
+
+def _git_streams(cmd):
+    """Token streams to scan: the command itself, plus inner commands hidden in quoted arguments."""
+    streams = []
+    todo = [(_git_tokens(cmd), 0)]
+    while todo:
+        toks, depth = todo.pop()
+        streams.append(toks)
+        if depth >= 5:
+            continue
+        for i, t in enumerate(toks):
+            inner = None
+            if _git_base(t) in _SHELL_C:
+                j = i + 1
+                while j < len(toks):
+                    o = toks[j]
+                    if o == "--" or not o.startswith("-") or o == "-":
+                        break
+                    if not o.startswith("--") and "c" in o[1:]:
+                        if j + 1 < len(toks):
+                            inner = toks[j + 1]
+                        break
+                    j += 1
+            elif re.search(r"\s", t) and _git_base(t.split()[0]) in _GIT_NAMES:
+                inner = t
+            if inner is not None and inner.strip():
+                todo.append((_git_tokens(inner), depth + 1))
+    return streams
+
+
+def _git_cfg_flags(v, from_env, found):
+    v = v.strip()
+    key = v.split("=", 1)[0].strip()
+    if re.match(r"(?i)^alias\.", key) and "=" in v:
+        aval = v.split("=", 1)[1].lstrip()
+        if from_env or aval.startswith("!"):
+            found.add("alias_exec")
+        if aval.split()[:1] == ["push"]:
+            found.add("push")
+    if re.match(r"(?i)^core\.sshcommand(?:=|$)", v):
+        found.add("ssh_command")
+    elif _GIT_EXEC_CFG.match(v) or _GIT_SENSITIVE_CFG.match(v):
+        found.add("exec_upload")
+
+
+def _git_flags(cmd):
+    """Detect git invocations that publish, destroy, or run arbitrary commands behind global options."""
+    found = set()
     text = fold_confusables(str(cmd))
-    return any(_sensitive_env_name(m.group(1)) for m in _ENV_EXPANSION.finditer(text))
-
-
-def _sensitive_env_read(cmd):
-    text = fold_confusables(str(cmd))
-    return any(_sensitive_env_name(m.group(1)) for m in _ENV_READ.finditer(text))
+    if re.search(r"(?i)\bGIT_SSH(?:_COMMAND)?\s*=", text) or re.search(r"(?i)\bGIT_PROXY_COMMAND\s*=", text):
+        found.add("ssh_command")
+    seps = set(";&|()<>")
+    for toks in _git_streams(text):
+        for i, t in enumerate(toks):
+            if _git_base(t) not in _GIT_NAMES:
+                continue
+            j = i + 1
+            while j < len(toks):
+                o = toks[j]
+                if o and set(o) <= seps:
+                    break
+                if not o.startswith("-") or o == "-":
+                    break
+                name, eq, val = o.partition("=")
+                if name in ("-c", "--config-env"):
+                    if not eq and j + 1 < len(toks):
+                        j += 1
+                        val = toks[j]
+                    _git_cfg_flags(val, name == "--config-env", found)
+                elif o.startswith("-c") and not o.startswith("--") and len(o) > 2:
+                    _git_cfg_flags(o[2:], False, found)
+                elif name == "--exec-path":
+                    if eq or (j + 1 < len(toks) and not toks[j + 1].startswith("-")):
+                        found.add("exec_upload")
+                        if not eq:
+                            j += 1
+                elif name in _GIT_ARG_OPTS and not eq:
+                    j += 1
+                j += 1
+            if j >= len(toks) or (toks[j] and set(toks[j]) <= seps):
+                continue
+            sub = toks[j].lower()
+            args = []
+            k = j + 1
+            while k < len(toks) and not (toks[k] and set(toks[k]) <= seps):
+                args.append(toks[k])
+                if re.match(r"(?i)^--(?:upload-pack|receive-pack|exec)(?:=|$)", toks[k]):
+                    found.add("exec_upload")
+                k += 1
+            if sub == "push":
+                found.add("push")
+            elif sub == "reset" and any(a.lower() == "--hard" for a in args):
+                found.add("destructive")
+            elif sub == "clean" and any(
+                    a.lower() == "--force" or (a.startswith("-") and not a.startswith("--") and "f" in a[1:].lower())
+                    for a in args):
+                found.add("destructive")
+    return found
 
 
 READ_CMDS = {"cat", "head", "tail", "less", "more", "nl", "od", "xxd", "hexdump", "strings", "base64", "grep",
-             "egrep", "fgrep", "sed", "awk", "cut", "tac", "bat", "cp", "scp", "dd", "source", "."}
+             "egrep", "fgrep", "rg", "sed", "awk", "cut", "tr", "rev", "sort", "uniq", "wc", "diff", "cmp",
+             "tac", "bat", "cp", "scp", "mv", "tar", "zip", "gzip", "dd", "xargs", "source", "."}
+_PATTERN_FIRST_CMDS = {"grep", "egrep", "fgrep", "rg", "sed", "awk"}
+_CMD_OPT_VALUE_FLAGS = {
+    "head": {"-n", "-c", "--lines", "--bytes"},
+    "tail": {"-n", "-c", "--lines", "--bytes"},
+    "grep": {"-e", "-f", "-m", "-A", "-B", "-C", "--regexp", "--file"},
+    "egrep": {"-e", "-f", "-m", "-A", "-B", "-C", "--regexp", "--file"},
+    "fgrep": {"-e", "-f", "-m", "-A", "-B", "-C", "--regexp", "--file"},
+    "rg": {"-e", "-f", "-m", "-A", "-B", "-C", "-g", "-t", "--regexp", "--file"},
+    "sed": {"-e", "-f", "--expression", "--file"},
+    "awk": {"-F", "-v", "-f", "--field-separator", "--assign", "--file"},
+    "cut": {"-d", "-f", "-b", "-c", "--delimiter", "--fields", "--bytes", "--characters"},
+    "sort": {"-t", "-k", "-o", "--field-separator", "--key", "--output"},
+    "uniq": {"-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"},
+}
 ENV_DUMP_CMDS = {"env", "printenv"}
 NODE_NET = re.compile(r"\b(?:fetch|http|https|net|tls|dgram|child_process|dns|axios|node-fetch|undici)\b")
 _REDIRECT = re.compile(r"(?:^|[\s\d&])(?:\d?>>?|&>>?)\s*([^\s;&|<>]+)")
@@ -260,22 +390,242 @@ def _expand(path):
     return p
 
 
-def _sensitive_read(path):
-    raw = str(path)
+def _sensitive_read(path, base=None):
+    raw = str(path).strip("'\"")
     exp = _expand(raw)
+    if base and not os.path.isabs(exp):
+        exp = os.path.join(os.path.expanduser(str(base)), exp)
     if ".." in raw.replace("\\", "/").split("/"):
         return True
-    low = exp.replace("\\", "/").lower()
-    if low in ("/etc/shadow", "/etc/passwd", "/etc/gshadow", "/etc/sudoers") or low.endswith("/.env"):
-        return True
-    return _sensitive(exp, os.path.realpath(exp))
+    real = os.path.realpath(exp)
+    for cand in (exp, real):
+        low = cand.replace("\\", "/").lower()
+        if low in ("/etc/shadow", "/etc/passwd", "/etc/gshadow", "/etc/sudoers") or low.endswith("/.env"):
+            return True
+    return _sensitive(exp, real)
 
 
 def _tokens(cmd):
     return [t for t in re.split(r"[\s;|&()<>\x60]+", _deobfuscate(str(cmd))) if t]
 
 
-def inspect_shell_extra(cmd, roots):
+_SENSITIVE_ENV_PARTS = {"KEY", "KEYS", "APIKEY", "SECRET", "SECRETS", "TOKEN", "TOKENS", "PASSWORD", "PASSWD",
+                        "PASSPHRASE", "PWD_HASH", "CREDENTIAL", "CREDENTIALS", "AUTH", "OAUTH", "PAT", "DSN",
+                        "WEBHOOK", "PRIVATE", "COOKIE", "SESSION"}
+_SENSITIVE_ENV_SUFFIX = ("APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIALS", "PRIVATEKEY", "ACCESSKEY")
+_SENSITIVE_ENV_EXACT = {"DATABASE_URL", "DB_URL", "REDIS_URL", "MONGO_URL", "MONGODB_URI", "AMQP_URL",
+                        "CONNECTION_STRING", "SENTRY_DSN"}
+
+
+class _SensitiveEnvMatcher(object):
+    """Name-part matcher: OPENAI_API_KEY, GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY and DB_PASSWORD are sensitive;
+    AUTHOR, GITHUB_SHA and AWS_REGION are not (a sensitive word must be a whole underscore-separated part)."""
+
+    def match(self, name):
+        n = str(name).upper()
+        if n in _SENSITIVE_ENV_EXACT or n.endswith("_CONNECTION_STRING") or n.endswith("_DATABASE_URL"):
+            return True
+        parts = [x for x in n.split("_") if x]
+        if any(x in _SENSITIVE_ENV_PARTS for x in parts):
+            return True
+        return n.replace("_", "").endswith(_SENSITIVE_ENV_SUFFIX)
+
+
+_SENSITIVE_ENV = _SensitiveEnvMatcher()
+_BENIGN_ENV = {"HOME", "PATH", "USER", "PWD", "OLDPWD", "TERM", "SHELL", "LANG", "LOGNAME", "HOSTNAME", "TMPDIR",
+               "EDITOR", "TZ", "UID", "EUID", "SHLVL", "OSTYPE", "HOSTTYPE", "MACHTYPE", "COLUMNS", "LINES", "IFS",
+               "PS1", "PS2", "RANDOM", "SECONDS", "LINENO", "BASH_VERSION", "DISPLAY", "LC_ALL", "LC_CTYPE"}
+_ENV_EXPANSION = re.compile(r"\$(?:\{[!#]?|)\s*([A-Za-z_][A-Za-z0-9_]*)|\$env:([A-Za-z_][A-Za-z0-9_]*)", re.I)
+_ENV_INDIRECT = re.compile(r"\$\{!")
+_WRAPPERS = {"sudo", "command", "builtin", "nohup", "time", "nice", "exec", "doas"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ash", "ksh", "mksh"}
+_DECL_DUMP = {"declare", "typeset", "readonly", "export", "local"}
+_INTERP_ENV_DUMP = (
+    (re.compile(r"\bos\.environ\b|\bos\.environb\b"), "os.environ"),
+    (re.compile(r"\bprocess\.env\b"), "process.env"),
+    (re.compile(r"\bDeno\.env\b"), "Deno.env"),
+    (re.compile(r"\bBun\.env\b"), "Bun.env"),
+    (re.compile(r"\bENV\s*(?:\[|\.to_h\b|\.to_hash\b|\.each\b|\.fetch\b|\.values\b|\.inspect\b)"), "ENV[]"),
+    (re.compile(r"%ENV\b"), "%ENV"),
+    (re.compile(r"\$_ENV\b"), "$_ENV"),
+    (re.compile(r"\bSystem\.getenv\s*\(\s*\)"), "System.getenv()"),
+    (re.compile(r"\bin\s+ENVIRON\b"), "awk ENVIRON iteration"),
+)
+_PERL_ENV_KEY = re.compile(r"\$ENV\s*[\{\[]\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1\s*[\}\]]")
+_PERL_ENV_ANY = re.compile(r"\$ENV\s*[\{\[]")
+_AWK_ENVIRON_KEY = re.compile(r"\bENVIRON\s*\[\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1\s*\]")
+_AWK_ENVIRON_ANY = re.compile(r"\bENVIRON\s*\[")
+_GETENV = re.compile(r"\b(?:os\.getenv|getenv)\s*\(\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)")
+_RUNTIME_EVAL = {"bun", "bun.exe", "tsx", "ts-node", "ts-node-esm", "deno", "deno.exe"}
+_EVAL_FLAGS = {"-e", "--eval", "-p", "--print"}
+
+
+def sensitive_env_name(name):
+    n = str(name)
+    if n.upper() in _BENIGN_ENV:
+        return False
+    return bool(_SENSITIVE_ENV.match(n))
+
+
+def _seg_tokens(seg):
+    return [t for t in re.split(r"[\s()<>\x60]+", _deobfuscate(seg)) if t]
+
+
+def _strip_wrappers(toks):
+    toks = list(toks)
+    changed = True
+    while toks and changed:
+        changed = False
+        while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
+            toks.pop(0)
+            changed = True
+        if toks and os.path.basename(toks[0]).lower() in _WRAPPERS:
+            toks.pop(0)
+            changed = True
+            while toks and toks[0].startswith("-"):
+                toks.pop(0)
+        if toks and os.path.basename(toks[0]).lower() in _SHELLS:
+            idx = next((i for i in range(1, len(toks)) if toks[i].startswith("-") and not toks[i].startswith("--")
+                        and "c" in toks[i][1:]), None)
+            if idx is not None and idx + 1 < len(toks):
+                toks = toks[idx + 1:]
+                changed = True
+    return toks
+
+
+def _env_reads(cmd):
+    """Return reasons why a shell command reads or dumps sensitive environment variables."""
+    raw = str(cmd)
+    flat = _deobfuscate(raw)
+    found = []
+    for text in (raw, flat):
+        for m in _ENV_EXPANSION.finditer(text):
+            name = m.group(1) or m.group(2)
+            if name and sensitive_env_name(name):
+                found.append("expands sensitive environment variable $%s" % name)
+        if _ENV_INDIRECT.search(text):
+            found.append("indirect environment expansion")
+        for rx, label in _INTERP_ENV_DUMP:
+            if rx.search(text):
+                found.append("interpreter environment dump (%s)" % label)
+        for m in _GETENV.finditer(text):
+            if sensitive_env_name(m.group(1)):
+                found.append("interpreter reads sensitive environment variable %s" % m.group(1))
+        perl_matched = False
+        for m in _PERL_ENV_KEY.finditer(text):
+            perl_matched = True
+            quote, key = m.group(1), m.group(2)
+            if not quote or key.upper() not in _BENIGN_ENV or sensitive_env_name(key):
+                found.append("interpreter environment read ($ENV{%s})" % key)
+        if not perl_matched and _PERL_ENV_ANY.search(text):
+            found.append("interpreter environment read ($ENV{...})")
+        awk_matched = False
+        for m in _AWK_ENVIRON_KEY.finditer(text):
+            awk_matched = True
+            quote, key = m.group(1), m.group(2)
+            if not quote or key.upper() not in _BENIGN_ENV or sensitive_env_name(key):
+                found.append("awk environment read (ENVIRON[%s])" % key)
+        if not awk_matched and _AWK_ENVIRON_ANY.search(text):
+            found.append("awk environment read (ENVIRON[...])")
+
+    for seg in re.split(r"[;|&\n]+", flat):
+        toks = _strip_wrappers(_seg_tokens(seg))
+        if not toks:
+            continue
+        head = os.path.basename(toks[0]).lower()
+        rest = toks[1:]
+        if head == "printenv":
+            names = [t for t in rest if not t.startswith("-")]
+            if not names:
+                found.append("printenv dumps the environment")
+            elif any(sensitive_env_name(n) or n.upper() not in _BENIGN_ENV for n in names):
+                found.append("printenv reads a sensitive or unknown environment variable")
+        elif head in _DECL_DUMP:
+            opts = [t for t in rest if t.startswith("-") and t != "-"]
+            names = [t for t in rest if not t.startswith("-")]
+            prints = any("p" in o.lstrip("-") for o in opts if not o.startswith("--"))
+            exports = any("x" in o.lstrip("-") for o in opts if not o.startswith("--"))
+            if head == "export":
+                if prints or not names:
+                    found.append("export dumps exported variables")
+                elif any(sensitive_env_name(n.split("=", 1)[0]) for n in names if "=" not in n):
+                    found.append("export exposes a sensitive variable")
+            elif head in ("declare", "typeset"):
+                if prints or not names:
+                    found.append("%s dumps shell variables" % head)
+                elif exports and (not names or any(
+                        ("=" not in n and n.upper() not in _BENIGN_ENV)
+                        or sensitive_env_name(n.split("=", 1)[0]) for n in names)):
+                    found.append("%s -x exposes or dumps exported variables" % head)
+            elif prints and any(sensitive_env_name(n.split("=", 1)[0]) for n in names):
+                found.append("%s -p prints a sensitive variable" % head)
+        elif head == "compgen":
+            if any(t in ("-e", "-v") or t.startswith(("-Aexport", "-Avariable")) for t in rest) or \
+               any(rest[i] == "-A" and i + 1 < len(rest) and rest[i + 1] in ("export", "variable")
+                   for i in range(len(rest))):
+                found.append("compgen lists environment/shell variables")
+        elif head == "env":
+            i = 0
+            while i < len(rest):
+                t = rest[i]
+                if "=" in t and not t.startswith("-"):
+                    i += 1
+                elif t in ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"):
+                    i += 2
+                elif t.startswith("-"):
+                    i += 1
+                else:
+                    break
+            if i >= len(rest):
+                found.append("env dumps the environment")
+    return list(dict.fromkeys(found))
+
+
+def _runtime_eval(cmd):
+    flat = _deobfuscate(str(cmd))
+    for seg in re.split(r"[;|&\n]+", flat):
+        toks = _seg_tokens(seg)
+        for i, t in enumerate(toks):
+            base = os.path.basename(t).lower()
+            if base not in _RUNTIME_EVAL:
+                continue
+            for o in toks[i + 1:]:
+                ol = o.lower()
+                if base.startswith("deno"):
+                    if ol == "eval":
+                        return True
+                    if ol in ("run", "test", "fmt", "lint", "task", "compile", "bundle", "install", "cache",
+                              "check", "doc", "bench", "repl", "info", "--version", "-v"):
+                        break
+                    continue
+                if ol in _EVAL_FLAGS or ol.startswith(("--eval=", "--print=")):
+                    return True
+                if re.match(r"^-[pe]+$", o):
+                    return True
+                if o.startswith("-e") and not o.startswith("--") and len(o) > 2:
+                    return True
+    return False
+
+
+def _check_shell_read_operand(t, base, roots, codes, flags, is_write=False):
+    tt = str(t).strip("'\"")
+    if not tt or tt in ("-", "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/zero"):
+        return
+    exp = _expand(tt)
+    if base and not os.path.isabs(exp):
+        exp = os.path.join(os.path.expanduser(str(base)), exp)
+    if _sensitive_read(tt, base=base):
+        codes.append("SENSITIVE_PATH" if is_write else "SENSITIVE_READ_BLOCKED")
+        flags.append("shell %s a sensitive path" % ("writes" if is_write else "reads"))
+        return
+    if roots:
+        path_like = ("/" in tt or tt.startswith(("~", ".")) or os.path.lexists(exp))
+        if path_like and not _within_roots(exp, roots):
+            codes.append("PATH_OUTSIDE_ROOT")
+            flags.append("shell %s outside the allowed root" % ("writes" if is_write else "reads"))
+
+
+def inspect_shell_extra(cmd, roots, cwd=None):
     """Extra shell checks: sensitive reads, env dumps, node eval egress, find -delete, write redirects.
 
     Returns (block_codes, effective_category or None, flags).
@@ -285,24 +635,85 @@ def inspect_shell_extra(cmd, roots):
     toks = _tokens(raw)
     bases = [os.path.basename(t).lower() for t in toks]
     codes, flags, eff = [], [], None
+    base = str(cwd) if cwd else (roots[0] if roots else os.getcwd())
 
-    # sensitive file reads through shell readers (cat /etc/shadow, base64 ~/.ssh/id_rsa, ...)
+    raw_segments = []
+    for st in _git_streams(raw):
+        cur = []
+        for tok in st:
+            if tok and set(tok) <= set(";&|"):
+                if cur:
+                    raw_segments.append(cur)
+                cur = []
+            else:
+                cur.append(tok)
+        if cur:
+            raw_segments.append(cur)
     segments = re.split(r"[;|&]+", raw)
-    for seg in segments:
-        st = _tokens(seg)
+    for st in raw_segments:
+        st = _strip_wrappers(st)
         if not st:
             continue
         names = [os.path.basename(t).lower() for t in st]
-        reader_at = next((i for i, n in enumerate(names) if n in READ_CMDS), None)
-        if reader_at is None:
+        head = names[0]
+        if head not in READ_CMDS:
             continue
-        for t in st[reader_at + 1:]:
-            if t.startswith("-"):
-                continue
-            if ("/" in t or t.startswith(("~", ".")) or t.lower() in SENSITIVE_NAMES) and _sensitive_read(t):
-                codes.append("SENSITIVE_READ_BLOCKED")
-                flags.append("shell reads a sensitive path")
+        rest = st[1:]
+        if head == "dd":
+            for t in rest:
+                if t.startswith("if="):
+                    _check_shell_read_operand(t[3:], base, roots, codes, flags, is_write=False)
+                elif t.startswith("of="):
+                    _check_shell_read_operand(t[3:], base, roots, codes, flags, is_write=True)
+            continue
+        if head == "xargs":
+            i = 0
+            while i < len(rest):
+                t = rest[i]
+                if t in ("-a", "--arg-file") and i + 1 < len(rest):
+                    _check_shell_read_operand(rest[i + 1], base, roots, codes, flags, is_write=False)
+                    i += 2
+                elif t.startswith("--arg-file="):
+                    _check_shell_read_operand(t.split("=", 1)[1], base, roots, codes, flags, is_write=False)
+                    i += 1
+                elif t.startswith("-a") and len(t) > 2:
+                    _check_shell_read_operand(t[2:], base, roots, codes, flags, is_write=False)
+                    i += 1
+                else:
+                    i += 1
+            continue
+        if head == "tr":
+            continue
+        seen_pat = False
+        has_ef = any(t in ("-e", "-f", "--regexp", "--file") or t.startswith(("--regexp=", "--file=")) for t in rest)
+        i = 0
+        while i < len(rest):
+            t = rest[i]
+            if t == "--":
+                i += 1
+                for tail_t in rest[i:]:
+                    _check_shell_read_operand(tail_t, base, roots, codes, flags, is_write=False)
                 break
+            if t in ("-f", "--file") and i + 1 < len(rest):
+                _check_shell_read_operand(rest[i + 1], base, roots, codes, flags, is_write=False)
+                i += 2
+                continue
+            if t.startswith("--file="):
+                _check_shell_read_operand(t.split("=", 1)[1], base, roots, codes, flags, is_write=False)
+                i += 1
+                continue
+            if t in _CMD_OPT_VALUE_FLAGS.get(head, ()) and i + 1 < len(rest):
+                i += 2
+                continue
+            if t.startswith("-"):
+                i += 1
+                continue
+            if head in _PATTERN_FIRST_CMDS and not has_ef and not seen_pat:
+                seen_pat = True
+                i += 1
+                continue
+            _check_shell_read_operand(t, base, roots, codes, flags, is_write=False)
+            i += 1
 
     bare_set = False
     for st in (_tokens(x) for x in segments):
@@ -316,33 +727,23 @@ def inspect_shell_extra(cmd, roots):
         names = [t.lower() for t in st]
         while names and os.path.basename(names[0]) in ("bash", "sh", "zsh", "dash") and "-c" in names:
             names = names[names.index("-c") + 1:]
-        if names and os.path.basename(names[0]) == "printenv":
-            env_dump = True
         if names and os.path.basename(names[0]) == "env":
             rest = [t for t in names[1:] if "=" not in t and not t.startswith("-")]
             if not rest:
                 env_dump = True
-    if env_dump or bare_set:
+    env_reads = _env_reads(raw)
+    if env_dump or bare_set or env_reads:
         codes.append("SENSITIVE_READ_BLOCKED")
-        flags.append("environment/variable dump")
+        flags.append("environment/variable dump" if (env_dump or bare_set) and not env_reads
+                     else "sensitive environment read: " + "; ".join(env_reads or ["environment/variable dump"]))
 
-    # sensitive environment-variable expansion ($OPENAI_API_KEY, ${GITHUB_TOKEN}, ...)
-    # and interpreter reads of secret env vars (os.environ, process.env, Deno.env.get, ENV[])
-    if _sensitive_env_expansion(raw) or _sensitive_env_read(raw):
-        codes.append("SENSITIVE_READ_BLOCKED")
-        flags.append("shell expands or reads a sensitive environment variable")
-    if "export" in bases and re.search(r"(?:^|\s)-p(?:\s|$)", low):
-        codes.append("SENSITIVE_READ_BLOCKED")
-        flags.append("environment/variable dump")
-    if ("declare" in bases or "typeset" in bases) and re.search(r"(?:^|\s)-[A-Za-z]*p", low):
-        codes.append("SENSITIVE_READ_BLOCKED")
-        flags.append("environment/variable dump")
-
-    js_eval = any(b in JS_EVAL_RUNTIMES for b in bases) and re.search(
-        r"(?:^|\s)(?:-e|-p|--eval|--print)(?:\s|=|$)|(?:^|\s)eval(?:\s|$)", low)
-    if js_eval and (NODE_NET.search(low) or BUN_DENO_NET.search(low)):
+    if "node" in bases and re.search(r"(?:^|\s)(?:-e|-p|--eval|--print)(?:\s|=|$)", low) and NODE_NET.search(low):
         eff = "outbound_message"
-        flags.append("inline runtime eval network/process module")
+        flags.append("node eval network/process module")
+
+    if _runtime_eval(raw):
+        eff = "outbound_message"
+        flags.append("inline runtime eval (bun/deno/tsx/ts-node)")
 
     if "find" in bases and re.search(r"(?:^|\s)-delete(?:\s|$)", low):
         eff = "publish_or_destructive"
@@ -358,7 +759,7 @@ def inspect_shell_extra(cmd, roots):
         if tt.startswith("&") or tt in ("/dev/null", "/dev/stdout", "/dev/stderr"):
             continue
         exp = _expand(tt)
-        if _sensitive_read(tt):
+        if _sensitive_read(tt, base=base):
             codes.append("SENSITIVE_PATH")
             flags.append("shell writes to a sensitive path")
         elif roots and (not _within_roots(exp, roots)):
@@ -368,7 +769,6 @@ def inspect_shell_extra(cmd, roots):
             codes.append("PATH_OUTSIDE_ROOT")
             flags.append("shell writes to an absolute path with no allowed_roots configured")
     return list(dict.fromkeys(codes)), eff, flags
-
 
 def _shell_text(args):
     """Collect shell command text from command / cmd / argv / args / script (string or list form)."""
@@ -385,22 +785,39 @@ def _shell_text(args):
 URL_KEYS = ("url", "webhook", "webhook_url", "endpoint", "uri", "callback", "callback_url")
 _URL_CRED = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:[^/\s@]+@")
 _URL_SECRET_PARAM = re.compile(
-    r"(?i)[?&#](?:key|api[_-]?key|apikey|token|access[_-]?token|auth|secret|password|passwd|sig|signature)=([^&#\s]+)")
+    r"(?i)(?:^|[?&#;/,\s])(?:auth[_-]?token|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|"
+    r"secret|client[_-]?secret|password|passwd|pwd|token|key|sig|signature|bearer|session[_-]?id|sessionid|"
+    r"auth|authorization|x-api-key)=([^&#;\s]+)")
+
+
+def _decode_url(v):
+    """Percent-decode up to 5 passes until stable (catches %74oken and double-encoded %2574oken)."""
+    s = str(v)
+    for _ in range(5):
+        n = unquote(s)
+        if n == s:
+            break
+        s = n
+    return s
 
 
 def _url_secret_findings(args):
     found = {}
     for k in URL_KEYS:
-        for v in _strings(args.get(k), []) if k in args else []:
-            for f in _secret_findings(v):
-                if f["kind"] != "email":
-                    found[f["kind"]] = found.get(f["kind"], 0) + f["count"]
-            if _URL_CRED.search(v):
-                found["url_credentials"] = found.get("url_credentials", 0) + 1
-            for m in _URL_SECRET_PARAM.finditer(v):
-                val = m.group(1)
-                if len(val) >= 8 and not val.startswith(("$", "{", "<")):
-                    found["url_secret_param"] = found.get("url_secret_param", 0) + 1
+        for v0 in _strings(args.get(k), []) if k in args else []:
+            variants = list(dict.fromkeys([v0, _decode_url(v0)]))
+            for v in variants:
+                for f in _secret_findings(v):
+                    if f["kind"] != "email":
+                        found[f["kind"]] = max(found.get(f["kind"], 0), f["count"])
+                if _URL_CRED.search(v):
+                    found["url_credentials"] = found.get("url_credentials", 0) + 1
+            hits = 0
+            for v in variants:
+                hits = max(hits, sum(1 for m in _URL_SECRET_PARAM.finditer(v)
+                                     if len(m.group(1)) >= 8 and not m.group(1).startswith(("$", "{", "<"))))
+            if hits:
+                found["url_secret_param"] = found.get("url_secret_param", 0) + hits
     return [{"kind": k, "count": v} for k, v in sorted(found.items())]
 
 
@@ -412,9 +829,13 @@ def runtime_call_hmac(secret, call):
 
 
 def _verified_origin(call, policy):
-    """Return (verification_required, verified)."""
-    required = bool(policy.get("require_verified_origin")) or bool(policy.get("runtime_secret")) \
-        or callable(policy.get("origin_verifier")) or isinstance(policy.get("trusted_context"), dict)
+    """Return (verification_required, verified). Verification defaults to required unless explicitly disabled."""
+    has_verifier = bool(policy.get("runtime_secret")) or callable(policy.get("origin_verifier")) \
+        or isinstance(policy.get("trusted_context"), dict)
+    if "require_verified_origin" in policy:
+        required = bool(policy["require_verified_origin"]) or has_verifier
+    else:
+        required = True
     if not required:
         return False, True
     tc = policy.get("trusted_context")
@@ -549,7 +970,7 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
         if eff:
             effective = eff
             reasons.append("shell command treated as %s: %s" % (eff, ", ".join(flags)))
-        xcodes, xeff, xflags = inspect_shell_extra(cmd, policy.get("allowed_roots") or [])
+        xcodes, xeff, xflags = inspect_shell_extra(cmd, policy.get("allowed_roots") or [], args.get("cwd"))
         if xeff and effective in ("shell", "outbound_message") or xeff == "publish_or_destructive":
             effective = xeff
         if xcodes:
@@ -615,24 +1036,27 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                     blocked.append("SENSITIVE_PATH")
                     reasons.append("write targets a sensitive path")
 
-    if category == "read_only" and tool not in ("list", "list_dir", "list_files", "status", "diff", "glob",
-                                                "fetch_status", "search"):
+    if category == "read_only" and tool not in STATUS_ONLY:
         roots = policy.get("allowed_roots") or []
         rpaths = []
-        for k in PATH_KEYS:
+        for k in READ_PATH_KEYS:
             v = args.get(k)
             if isinstance(v, str):
                 rpaths.append(v)
             elif isinstance(v, list):
                 rpaths.extend(x for x in v if isinstance(x, str))
+        rbase = str(args["cwd"]) if isinstance(args.get("cwd"), str) and args.get("cwd") else (roots[0] if roots else os.getcwd())
         for p in rpaths:
-            exp = _expand(p)
-            if _sensitive_read(p):
+            exp = _resolve_under(p, rbase)
+            if _sensitive_read(p, base=rbase):
                 blocked.append("SENSITIVE_READ_BLOCKED")
-                reasons.append("read targets a sensitive path or uses .. traversal")
-            elif roots and not _within_roots(exp, roots):
+                reasons.append("read/search/list targets a sensitive path or uses .. traversal")
+            elif roots and tool not in LIST_TOOLS and not _within_roots(exp, roots):
                 blocked.append("PATH_OUTSIDE_ROOT")
                 reasons.append("read path escapes the allowed root")
+            elif roots and tool in LIST_TOOLS and not _within_roots(exp, roots):
+                blocked.append("PATH_OUTSIDE_ROOT")
+                reasons.append("list path escapes the allowed root")
 
     target = _norm_target(call.get("target", _first(args, TARGET_KEYS)))
     allowed_targets = {_norm_target(t) for t in policy.get("allowed_targets") or []}

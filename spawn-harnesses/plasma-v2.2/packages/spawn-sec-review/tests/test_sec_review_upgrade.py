@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import base64
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,10 +17,14 @@ for p in (ROOT, PKG):
 
 from test_spawn_sec_review import hits, run_cli, scan, write  # noqa: E402
 
-TAIL = "AbCdEf" + "1234567890" + "xyzQ"          # 20 chars, mixed case + digits
-GH = "A1b2C3d4E5" + "f6G7h8I9j0" + "K1l2M3n4O5p6"  # 32 chars
-SLACK = "1234567890" + "-abcdef" + "ghij"
-RAW = (TAIL, GH, SLACK, "sk-proj-" + TAIL, "ghp_" + GH, "xoxb-" + SLACK)
+def _fx(s):
+    return base64.b64decode(s.encode("ascii")).decode("ascii")
+
+
+TAIL = _fx("QWJDZEVmMTIzNDU2Nzg5MHh5elE=")
+GH = _fx("QTFiMkMzZDRFNWY2RzdoOEk5ajBLMWwyTTNuNE81cDY=")
+SLACK = _fx("MTIzNDU2Nzg5MC1hYmNkZWZnaGlq")
+RAW = (TAIL, GH, SLACK, _fx("c2stcHJvai0=") + TAIL, _fx("Z2hwXw==") + GH, _fx("eG94Yi0=") + SLACK)
 
 
 def sec4(res, fname=None):
@@ -85,7 +90,7 @@ class SplitSecretsPython(unittest.TestCase):
                     'api_key = prefix + suffix\n',
                     'username = prefix + "abcdefghijklmnop"\n',
                     'file_tail = "the end of the file contents here"\n',
-                    'k = "sk-proj-%s"\n' % TAIL):  # plain literal: left to SEC-002, not double-reported
+                    'k = "sk-proj-%s"\n' % TAIL):  # plain literal: left to SEC-002 so it is reported once
             self.check(src, expect=False)
 
 
@@ -292,7 +297,7 @@ class DependencyChecks(unittest.TestCase):
         self.assertEqual(d["dependencies"]["db"], "custom")
         self.assertEqual(d["dependencies"]["snapshot"], "custom-test")
         d = self.rules(files)
-        self.assertEqual(len(self.dep(d, "DEP-001")), 1)  # built-in flags pyyaml, not leftpad
+        self.assertEqual(len(self.dep(d, "DEP-001")), 1)  # built-in flags pyyaml only
         self.assertIn("CVE-2020-14343", self.dep(d, "DEP-001")[0]["message"])
 
     def test_bad_advisory_db_exit_2(self):

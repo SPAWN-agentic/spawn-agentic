@@ -1,4 +1,5 @@
 """Complexity Gate tests, including adversarial failure cases."""
+import base64
 import json
 import os
 import subprocess
@@ -141,7 +142,8 @@ class TestBudgetAndSecrets(unittest.TestCase):
         self.assertIn("complexity_budget", failed(rep))
 
     def test_secret_in_output(self):
-        rep = run_complexity_gate("Config loaded. api_key = sk-abcdefghijklmnop1234", EV)
+        _fx = lambda s: base64.b64decode(s.encode("ascii")).decode("ascii")
+        rep = run_complexity_gate("Config loaded. " + _fx("YXBpX2tleSA9IHNrLWFiY2RlZmdoaWprbG1ub3AxMjM0"), EV)
         self.assertIn("no_secrets", failed(rep))
 
 

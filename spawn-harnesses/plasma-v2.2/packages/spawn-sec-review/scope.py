@@ -1,4 +1,8 @@
-"""scope.py: hard authorization / scope guard for spawn-sec-review.
+"""scope.py: authorization checklist and scope guard for spawn-sec-review.
+
+This is a procedural check. The tool cannot prove who wrote an auth file or who owns a repo: --self-repo
+and --auth-file are attestations by the operator. What the guard does enforce is scope: the target must be
+local, must exist, must stay inside the attested root, and may not reach outside it through symlinks.
 
 A review runs only when BOTH hold:
   1. --target names an existing LOCAL file or directory, and
@@ -117,7 +121,11 @@ def load_auth(auth_file, now=None):
         full = p if os.path.isabs(p) else os.path.join(base, p)
         if not os.path.exists(full):
             raise ScopeRefusal("AUTH_INVALID", "scope_paths entry does not exist: %s" % p)
-        roots.append(os.path.realpath(full))
+        real_root = os.path.realpath(full)
+        if os.path.dirname(real_root) == real_root or real_root == os.path.realpath(os.path.expanduser("~")):
+            raise ScopeRefusal("AUTH_SCOPE_TOO_BROAD",
+                               "scope_paths entry covers a filesystem or home root: %s" % p)
+        roots.append(real_root)
     return {"authorized_by": data["authorized_by"], "date": data["date"], "expires_at": data["expires_at"],
             "scope_roots": roots}
 
@@ -170,6 +178,14 @@ def resolve_scope(target, self_repo=False, auth_file=None, now=None):
             raise ScopeRefusal("OUT_OF_SCOPE", "target %s is outside the authorized scope_paths" % target)
         mode = "written-authorization"
     else:
+        # The attested root is where the operator pointed (the lexical path), so a symlink that resolves
+        # somewhere else is an escape and is refused.
+        lexical = os.path.abspath(target)
+        if os.path.islink(lexical) or os.path.realpath(os.path.dirname(lexical)) != os.path.dirname(real):
+            if real != os.path.realpath(lexical) or os.path.islink(lexical):
+                raise ScopeRefusal("SYMLINK_ESCAPE", "self-repo target is a symlink to another location: %s" % target)
+        if os.path.dirname(real) == real:
+            raise ScopeRefusal("TARGET_TOO_BROAD", "self-repo target is a filesystem root: %s" % target)
         allowed = [real if os.path.isdir(real) else os.path.dirname(real)]
         mode = "self-repo"
     if os.path.islink(target) and not any(_within(real, r) for r in allowed):

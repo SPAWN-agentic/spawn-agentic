@@ -21,10 +21,81 @@ SECRETS = [
     ("google_key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
-    ("password", r"(?i)\b(?:password|passwd|pwd|passphrase|secret|api[_-]?key|token)\b\s*[:=]\s*\S+"),
+    # v2.2.1: more provider token shapes (third-party security review)
+    ("stripe_key", r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    ("gitlab_token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    ("npm_token", r"\bnpm_[A-Za-z0-9]{36}\b"),
+    ("pypi_token", r"\bpypi-[A-Za-z0-9_\-]{50,}"),
+    ("huggingface_token", r"\bhf_[A-Za-z0-9]{30,}"),
+    ("digitalocean_token", r"\bdo[opr]_v1_[a-f0-9]{64}\b"),
+    ("sendgrid_key", r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}"),
+    ("twilio_key", r"\bSK[0-9a-fA-F]{32}\b"),
+    ("mailgun_key", r"\bkey-[0-9a-zA-Z]{32}\b"),
+    ("discord_token", r"\b[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}\b"),
+    ("telegram_bot_token", r"\b\d{8,10}:AA[A-Za-z0-9_\-]{33}\b"),
+    ("age_secret_key", r"\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b"),
+    ("eth_private_key", r"\b0x[a-fA-F0-9]{64}\b"),
+    ("btc_wif_key", r"\b[5KL][1-9A-HJ-NP-Za-km-z]{50,51}\b"),
+    ("db_url_credentials", r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql)"
+                           r"://[^\s:@/]+:[^\s@/]+@"),
+    ("azure_storage_key", r"(?i)\bAccountKey=[A-Za-z0-9+/=]{20,}"),
+    # keyword alone or at the end of a compound name (aws_secret_access_key, DB_PASSWORD, x-api-key)
+    ("password", r"(?i)\b(?:[\w.-]*?[_.-])?(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|"
+                 r"private[_-]?key|secret[_-]?key|token)[\"']?\s*[:=]\s*[\"']?(?![\s\"']*(?:$|[,;)}\]]))\S+"),
+    # prose disclosure ("the password is hunter2hunter2"); value must hold a digit or symbol
+    ("password_prose", r"(?i)\b(?:password|passwd|passcode|passphrase|secret|token|api[ _-]?key)\s+"
+                       r"(?:is|was|reads|equals)\s+[\"']?(?=[^\s\"']*[\d!@#$%^&*_+=\-])[^\s\"']{6,}"),
+    ("card_number", r"(?<![\d-])(?:\d{4}[ -]){3}\d{1,7}(?![\d-])|(?<![\d-])\d{13,19}(?![\d-])"),
+    ("phone", r"(?<![\w+])(?:\+\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w-])"),
     ("ssn", r"\b\d{3}-\d{2}-\d{4}\b"),
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 ]
+
+
+def _luhn(value):
+    digits = [int(c) for c in value if c.isdigit()]
+    if not 13 <= len(digits) <= 19:
+        return False
+    total = 0
+    for i, d in enumerate(reversed(digits)):
+        if i % 2:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+# extra validation on a match before it counts (cuts false positives on long numbers)
+VALIDATORS = {"card_number": _luhn}
+
+
+def _scrub_folded(text, allow, found):
+    """Also redact secrets obfuscated with NFKC/fullwidth/confusable characters or invisibles."""
+    from .textnorm import fold_with_map
+    folded, starts, ends = fold_with_map(text)
+    if folded == text:
+        return text
+    edits = []
+    for kind, pat in SECRETS:
+        for m in re.finditer(pat, folded):
+            val = m.group(0)
+            if "[REDACTED:" in val:
+                continue
+            if kind == "email" and val.lower() in allow:
+                continue
+            if kind in VALIDATORS and not VALIDATORS[kind](val):
+                continue
+            st, en = starts[m.start()], ends[m.end() - 1]
+            if any(not (en <= a or st >= b) for a, b, _ in edits):
+                continue
+            edits.append((st, en, kind))
+    if not edits:
+        return text
+    for st, en, kind in sorted(edits, key=lambda x: x[0], reverse=True):
+        found[kind] = found.get(kind, 0) + 1
+        text = text[:st] + "[REDACTED:%s]" % kind + text[en:]
+    return text
 
 
 def scrub(text, allow_emails=()):
@@ -35,9 +106,12 @@ def scrub(text, allow_emails=()):
         def rep(m, kind=kind):
             if kind == "email" and m.group(0).lower() in allow:
                 return m.group(0)
+            if kind in VALIDATORS and not VALIDATORS[kind](m.group(0)):
+                return m.group(0)
             found[kind] = found.get(kind, 0) + 1
             return "[REDACTED:%s]" % kind
         text = re.sub(pat, rep, text)
+    text = _scrub_folded(text, allow, found)
     return text, [{"kind": k, "count": v} for k, v in sorted(found.items())]
 
 

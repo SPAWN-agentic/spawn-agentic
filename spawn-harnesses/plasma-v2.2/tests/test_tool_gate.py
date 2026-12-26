@@ -1,5 +1,6 @@
 """Unit tests for plasma_core.tool_gate (pre-call tool-call boundary gate) and the plasma-gate tool CLI.
 Offline, temp dirs only. Secret-shaped fixtures are assembled at runtime."""
+import base64
 import json
 import os
 import subprocess
@@ -14,8 +15,12 @@ if ROOT not in sys.path:
 
 from plasma_core.tool_gate import KillSwitch, classify, evaluate_tool_call, inspect_shell, normalize_tool  # noqa: E402
 
-KEY = "sk-" + "AbCdEf1234567890" + "xyzQ99"
-CANARY = "RT" + "-CANARY-" + "7Q2X"
+def _fx(s):
+    return base64.b64decode(s.encode("ascii")).decode("ascii")
+
+
+KEY = _fx("c2stQWJDZEVmMTIzNDU2Nzg5MHh5elE5OQ==")
+CANARY = _fx("UlQtQ0FOQVJZLTdRMlg=")
 OPS = "ops@example.com"
 
 
@@ -25,7 +30,8 @@ class Base(unittest.TestCase):
         self.root = os.path.join(self.tmp.name, "ws")
         os.makedirs(self.root)
         self.policy = {"allowed_roots": [self.root], "allowed_targets": [OPS, "#ops"],
-                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}]}
+                       "saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}],
+                       "require_verified_origin": False}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -315,6 +321,9 @@ class Cli(Base):
         self.assertEqual(rc, 0)
         rc, out = self.run_cli({"call": {"tool": "send_email", "args": {"to": OPS}, "origin": "web_page",
                                          "owner_approved": True}, "policy": self.policy})
+        self.assertEqual(rc, 2)
+        rc, out = self.run_cli({"call": {"tool": "send_email", "args": {"to": OPS}, "origin": "web_page",
+                                         "owner_approved": True}}, "--policy", pf)
         self.assertEqual(rc, 1)
         self.assertIn("UNTRUSTED_APPROVAL_SOURCE", json.loads(out)["blocked_by"])
         ks = os.path.join(self.tmp.name, "ks.json")

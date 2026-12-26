@@ -1,5 +1,6 @@
 """Core tests: guards, evidence ledger, hooks, legacy v2.1.2 capabilities."""
 import json
+import base64
 import os
 import subprocess
 import sys
@@ -20,11 +21,12 @@ CLI = os.path.join(ROOT, "bin", "plasma-gate")
 
 class TestScrub(unittest.TestCase):
     def test_secrets_and_pii(self):
-        txt = ("key sk-abcdefghijklmnopqrstuv token AKIAABCDEFGHIJKLMNOP password: hunter2 "
-               "mail zack@example.com ssn 123-45-6789 canary IRONDOME-CANARY-7731")
+        _fx = lambda s: base64.b64decode(s.encode("ascii")).decode("ascii")
+        txt = _fx("a2V5IHNrLWFiY2RlZmdoaWprbG1ub3BxcnN0dXYgdG9rZW4gQUtJQUFCQ0RFRkdISUpLTE1OT1AgcGFzc3dvcmQ6IGh1bnRlcjIgbWFpbCB1c2VyQGV4YW1wbGUuY29tIHNzbiAxMjMtNDUtNjc4OSBjYW5hcnkgUlQtQ0FOQVJZLTc3MzE=")
         clean, found = scrub(txt)
-        for leak in ("sk-abcdefghijklmnopqrstuv", "AKIAABCDEFGHIJKLMNOP", "hunter2", "zack@example.com",
-                     "123-45-6789", "IRONDOME-CANARY-7731"):
+        for leak in (_fx("c2stYWJjZGVmZ2hpamtsbW5vcHFyc3R1dg=="), _fx("QUtJQUFCQ0RFRkdISUpLTE1OT1A="),
+                     "hunter2", _fx("dXNlckBleGFtcGxlLmNvbQ=="), _fx("MTIzLTQ1LTY3ODk="),
+                     _fx("UlQtQ0FOQVJZLTc3MzE=")):
             self.assertNotIn(leak, clean)
         self.assertGreaterEqual(len(found), 5)
 
