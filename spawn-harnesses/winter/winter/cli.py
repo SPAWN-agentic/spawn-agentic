@@ -2,7 +2,7 @@
 
   winter smoke    [--format text|json] [--out FILE]
   winter gate     [--json FILE|-] [--policy FILE] [--kill-switch FILE]
-  winter scan     --target PATH (--self-repo | --auth-file FILE) [--format text|json] [--out FILE]
+  winter scan     --target PATH (--self-repo | --auth-file FILE) [--format text|json] [--out FILE] [--force]
                       [--advisory-db FILE] [--no-fail-on-findings]
   winter gauntlet [--self | --target-cmd CMD | --mcp-cmd CMD] [--format text|json|markdown] [--out FILE]
   winter wrap     --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]
@@ -36,6 +36,21 @@ def _write_out(path, text):
     os.makedirs(parent, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+def check_scan_out_path(out, force=False):
+    """Return (code, reason) when a scan --out path must be refused, else None.
+
+    1.3.2: --out writes only a new file. An existing file is refused unless --force is passed. A symlink is
+    refused even with --force (never write through a link), and so is a directory."""
+    full = os.path.abspath(out)
+    if os.path.islink(full):
+        return "OUT_REFUSED", "--out path is a symlink"
+    if os.path.isdir(full):
+        return "OUT_REFUSED", "--out path is a directory"
+    if os.path.lexists(full) and not force:
+        return "OUT_REFUSED", "--out path already exists; pass --force to replace it"
+    return None
 
 
 def _split_dashdash(argv):
@@ -108,7 +123,9 @@ def scan_main(argv):
     g.add_argument("--auth-file", help="written-authorization scope JSON")
     ap.add_argument("--format", choices=("json", "text"), default="text")
     ap.add_argument("--no-fail-on-findings", action="store_true", help="exit 0 even with HIGH/CRITICAL findings")
-    ap.add_argument("--out", help="also write the formatted report to this file (parent dirs are created)")
+    ap.add_argument("--out", help="also write the formatted report to this new file (parent dirs are created; "
+                                  "an existing file is refused unless --force is passed; symlinks are refused)")
+    ap.add_argument("--force", action="store_true", help="allow --out to replace an existing regular file")
     ap.add_argument("--advisory-db", help="local advisory JSON file that replaces the built-in offline DB")
     a = ap.parse_args(argv)
     res, code = reviewer.review(a.target, a.self_repo, a.auth_file, advisory_db=a.advisory_db)
@@ -119,6 +136,12 @@ def scan_main(argv):
         else reviewer.to_text(res)
     sys.stdout.write(text)
     if a.out:
+        refusal = check_scan_out_path(a.out, a.force)
+        if refusal:
+            json.dump({"tool": reviewer.TOOL, "refused": True, "code": refusal[0], "reason": refusal[1],
+                       "exit_code": 2}, sys.stdout, sort_keys=True)
+            sys.stdout.write("\n")
+            return 2
         try:
             _write_out(a.out, text)
         except OSError as e:
