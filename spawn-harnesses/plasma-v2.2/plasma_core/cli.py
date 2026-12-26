@@ -2,13 +2,17 @@
 
   gate     [--text FILE|-] [--evidence FILE] [--config FILE] [--json FILE]
            JSON input: {"text": ..., "evidence": {...}, "config": {...}}. Prints JSON report.
-  hook     <pre-step|post-step|pre-output>   reads one JSON object on stdin, writes JSON
+  hook     <pre-step|post-step|pre-tool|pre-output>   reads one JSON object on stdin, writes JSON
+           pre-tool: proposed tool call (or {"call": {...}, "policy": {...}}); exit 0 allowed, 1 blocked, 2 error
   scrub    < text                            prints scrubbed text; exit 1 if anything was redacted
   evidence --root DIR [--scan] [--out FILE] [-- CMD ...]   run CMD(s), record real results
   mode     <spike|ship> [--evidence FILE] [--publish] [--tests-passed] [--leak-clean]
            [--size-bytes N] [--size-cap N] [--tokens N] [--token-cap N] [--signoff]
            (also: plasma-gate --mode spike|ship ...). spike never publishes; ship passes only with
            tests passed, leak scan clean, size/token budgets within caps, and human sign-off.
+  tool     [--json FILE|-] [--policy FILE] [--kill-switch FILE]
+           pre-call tool-call boundary gate. JSON request: the call object, or {"call": {...}, "policy": {...}}.
+           Prints the ToolDecision JSON. Exit 0 allowed, 1 blocked, 2 error.
   version
 Exit codes: 0 = pass, 1 = gate fail, 2 = error.
 """
@@ -89,6 +93,32 @@ def evidence_main(argv):
     return 0 if all(c["passed"] for c in led.checks) else 1
 
 
+def tool_main(argv):
+    from .tool_gate import KillSwitch, evaluate_tool_call
+    ap = argparse.ArgumentParser(prog="plasma-gate tool")
+    ap.add_argument("--json", default="-", help="JSON call file, or - for stdin (default)")
+    ap.add_argument("--policy", default=None, help="trusted policy JSON file")
+    ap.add_argument("--kill-switch", default=None, help="kill-switch state file")
+    a = ap.parse_args(argv)
+    try:
+        req = json.load(sys.stdin) if a.json == "-" else _load_json(a.json)
+        policy = _load_json(a.policy) or {}
+        if not isinstance(req, dict) or not isinstance(policy, dict):
+            raise ValueError("request and policy must be JSON objects")
+        if "policy" in req and not isinstance(req.get("call"), dict):
+            raise ValueError("request must not contain a 'policy' key; policy is loaded only from --policy")
+        if isinstance(req.get("call"), dict):
+            policy = dict(req.get("policy") or policy)
+            req = req["call"]
+        ks = KillSwitch(a.kill_switch) if a.kill_switch else None
+        dec = evaluate_tool_call(req, policy, ks)
+    except (OSError, ValueError, TypeError) as e:
+        print(json.dumps({"error": "%s: %s" % (type(e).__name__, e)}))
+        return 2
+    print(dec.to_json())
+    return 0 if dec.allowed else 1
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help"):
@@ -105,7 +135,7 @@ def main(argv=None):
         return gate_main(rest)
     if cmd == "hook":
         if len(rest) != 1:
-            print(json.dumps({"error": "hook needs a stage: pre-step | post-step | pre-output"}))
+            print(json.dumps({"error": "hook needs a stage: pre-step | post-step | pre-tool | pre-output"}))
             return 2
         return hook_cli(rest[0])
     if cmd == "scrub":
@@ -115,5 +145,7 @@ def main(argv=None):
         return 1 if found else 0
     if cmd == "evidence":
         return evidence_main(rest)
+    if cmd == "tool":
+        return tool_main(rest)
     print(json.dumps({"error": "unknown command %r" % cmd}))
     return 2

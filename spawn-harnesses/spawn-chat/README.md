@@ -2,7 +2,7 @@
 
 Standalone SPAWN Agentic package: a deterministic conversational harness for general or weaker chat models.
 
-This package is independent. It does not import `plasma_core` and does not depend on `plasma-v2.2/`. From the repository root it lives at `spawn-harnesses/spawn-chat/`.
+This package is independent. It does not import `plasma_core` and does not depend on `plasma-v2.2/`.
 
 ## What it does
 
@@ -23,7 +23,7 @@ This package is independent. It does not import `plasma_core` and does not depen
 ## Run
 
 ```bash
-PYTHONPATH=spawn-harnesses/spawn-chat python3 -m unittest discover -s spawn-harnesses/spawn-chat/tests -v
-PYTHONPATH=spawn-harnesses/spawn-chat python3 spawn-harnesses/spawn-chat/bench_chat.py
-python3 spawn-harnesses/spawn-chat/measure_prompts.py
+PYTHONPATH=spawn-chat python3 -m unittest discover -s spawn-chat/tests -v
+PYTHONPATH=spawn-chat python3 spawn-chat/bench_chat.py
+python3 spawn-chat/measure_prompts.py
 ```

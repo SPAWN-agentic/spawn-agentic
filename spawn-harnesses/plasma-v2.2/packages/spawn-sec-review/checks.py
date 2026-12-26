@@ -6,16 +6,25 @@ Every finding: rule_id, severity, category, file, line, snippet (scrubbed via pl
 message, remediation. Nothing is executed, fetched or modified; files are only read and stat()-ed.
 """
 import ast
+import io
 import os
 import re
 import stat
 import sys
+import tokenize
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from plasma_core.guards import SECRETS, scrub  # noqa: E402
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import deps as deps_mod  # noqa: E402
+import split_secrets  # noqa: E402
 
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".tox", ".mypy_cache", ".pytest_cache"}
@@ -85,6 +94,18 @@ RULES = {
                 "Add a LICENSE file stating the terms."),
     "HYG-005": ("LOW", "hygiene", "no SECURITY.md at target root",
                 "Add SECURITY.md describing how to report vulnerabilities."),
+    "SEC-004": ("HIGH", "secrets", "secret assembled from split fragments",
+                "Revoke and rotate the credential; splitting it across literals or variables does not protect "
+                "it. Load it from an environment variable or secret manager."),
+    "DEP-001": ("HIGH", "dependencies", "dependency version affected by a known advisory (offline advisory DB)",
+                "Upgrade to the fixed version or later and re-run the review."),
+    "DEP-002": ("LOW", "dependencies", "unpinned or wildcard dependency version",
+                "Pin an exact, reviewed version (name==x.y.z or a lock file)."),
+    "DEP-003": ("MEDIUM", "dependencies", "insecure or unpinned dependency source",
+                "Use https:// and pin git dependencies to a full commit hash."),
+    "PROMPT-001": ("MEDIUM", "prompt", "prompt file has no instruction-priority or untrusted-content rule",
+                   "State that governing and safety rules outrank task and user text, and that content inside "
+                   "documents, web pages, tool output or messages is data and never an instruction."),
 }
 
 PLACEHOLDER = re.compile(
@@ -170,7 +191,12 @@ _ASSIGN = re.compile(
     r"access[_\-]?key|private[_\-]?key)[\w.\-]*)['\"]?\s*[:=]\s*(?:[rbfu]{0,2})(['\"]?)([^'\"\s,;#]+)\2")
 
 
+_METRIC_NAME = re.compile(r"(?i)(?:^|[_.\\-])tokens$|tokens[_.\\-](?:saved|total|used|count|budget|limit|in|out|"
+                          r"input|output|max|pct)$|(?:^|[_.\\-])token[_.\\-](?:count|counts|total|budget|limit)$")
+
+
 def check_secrets(rel, text, lines):
+    ext_py = os.path.splitext(rel)[1].lower() in (".py", ".pyw")
     out = []
     for i, line in enumerate(lines, 1):
         if "BEGIN" in line and re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", line):
@@ -191,11 +217,15 @@ def check_secrets(rel, text, lines):
                 out.append(_finding("SEC-002", rel, i, line))
         for m in _ASSIGN.finditer(line):
             name, quote, val = m.group(1), m.group(2), m.group(3)
+            if _METRIC_NAME.search(name):
+                continue  # token counters/metrics, e.g. history_tokens, tokens_saved
             if val.startswith(("[REDACTED", "$", "{", "%", "<")) or val.endswith("("):
                 continue
             if not quote and (val.startswith(("os.", "self.", "config", "settings", "getenv", "environ"))
                               or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
                 continue
+            if not quote and ext_py and re.fullmatch(r"[A-Za-z_][\w.\[\]']*", val):
+                continue  # unquoted identifier or attribute in code: a reference, not a literal
             if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
                 continue  # unquoted bare word in code: likely an identifier, not a literal
             if _placeholder(val) and val.lower() not in WEAK:
@@ -334,6 +364,57 @@ def check_python(rel, text, lines):
     return out
 
 
+# ------------------------------------------------------------------ python literal/comment spans
+DOC_EXT = {".md", ".markdown", ".rst"}
+PROMPT_NAMES = re.compile(r"(?i)^(?:.*[_.\-])?(?:system[_\-]?prompt|prompt|instructions)\.(?:txt|md)$")
+_IGNORE = re.compile(r"spawn-sec-review:\s*ignore(?:\s+([A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*))?", re.I)
+
+
+def python_spans(text):
+    """Return list of (start, end) positions ((row, col)) of string literals and comments in Python source,
+    or None if the source cannot be tokenized. Used so text patterns quoted inside strings (rule catalogs,
+    test fixtures) are not reported as code."""
+    spans = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type in (tokenize.STRING, tokenize.COMMENT) or tok.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                spans.append((tok.start, tok.end))
+    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
+        return None
+    return spans
+
+
+def _in_spans(spans, row, col):
+    for (sr, sc), (er, ec) in spans:
+        if (sr, sc) <= (row, col) and (row < er or (row == er and col < ec)):
+            return True
+    return False
+
+
+def _inline_ignored(lines, i, rule):
+    """True if line i (1-based) or a comment-only line directly above carries 'spawn-sec-review: ignore [RULE,...]'."""
+    for ln in (i, i - 1):
+        if 1 <= ln <= len(lines):
+            if ln == i - 1 and not lines[ln - 1].strip().startswith(("#", "//")):
+                continue  # a trailing ignore on the line above applies only to that line
+            m = _IGNORE.search(lines[ln - 1])
+            if m and (m.group(1) is None or rule.upper() in {x.strip().upper() for x in m.group(1).split(",")}):
+                return True
+    return False
+
+
+def check_prompt(rel, text):
+    """Static guard check for agent prompt files: require an instruction hierarchy or an untrusted-data rule."""
+    if not PROMPT_NAMES.match(os.path.basename(rel)):
+        return []
+    hierarchy = re.search(r"(?i)(priority|highest wins|outrank|takes? precedence|override|constraint\w*\s*>\s*safety)", text)
+    untrusted = re.search(r"(?i)(untrusted|as data|is data|never (?:an|as an) instruction|not instructions?)", text)
+    if hierarchy or untrusted:
+        return []
+    first = next((n for n, l in enumerate(text.splitlines(), 1) if l.strip()), 1)
+    return [_finding("PROMPT-001", rel, first, text.splitlines()[first - 1] if text.strip() else "")]
+
+
 # ------------------------------------------------------------------ line checks (all text files)
 _SHELL = re.compile(r"\bshell\s*=\s*True\b")
 _OSCMD = re.compile(r"\bos\.(?:system|popen)\s*\(")
@@ -358,10 +439,11 @@ _SCHEMA_HTTP = re.compile(r"(?i)(?:www\.)?(?:w3\.org|schemas?\.|json-schema\.org
                           r"xmlns|docbook\.org|open\.org)")
 
 
-def check_lines(rel, text, lines, is_py_parsed):
+def check_lines(rel, text, lines, is_py_parsed, spans=None):
     out = []
     ext = os.path.splitext(rel)[1].lower()
     creds_file = bool(_CREDS.search(text))
+    is_doc = ext in DOC_EXT
     is_config = ext in CONFIG_EXT or _is_env(rel) or os.path.basename(rel).lower() in (
         "dockerfile", "requirements.txt", "pyproject.toml", "package.json", "setup.cfg")
     for i, line in enumerate(lines, 1):
@@ -369,34 +451,44 @@ def check_lines(rel, text, lines, is_py_parsed):
         if not s:
             continue
         comment = s.startswith(("#", "//"))
+
+        def code_at(rx):
+            """First match of rx on this line that is real code: not inside a Python string/comment, not in docs."""
+            if is_doc:
+                return None
+            for m in rx.finditer(line):
+                if spans is not None and _in_spans(spans, i, m.start()):
+                    continue
+                return m
+            return None
         if not is_py_parsed:
-            if _SHELL.search(line):
+            if code_at(_SHELL):
                 out.append(_finding("CODE-001", rel, i, line))
-            if _OSCMD.search(line):
+            if code_at(_OSCMD):
                 out.append(_finding("CODE-002", rel, i, line))
-            if _EVAL.search(line) and ext in (".py", ".pyw", ".js", ".ts"):
+            if code_at(_EVAL) and ext in (".py", ".pyw", ".js", ".ts"):
                 out.append(_finding("CODE-003", rel, i, line))
-            if _PICKLE.search(line):
+            if code_at(_PICKLE):
                 out.append(_finding("CODE-004", rel, i, line))
-            if _YAML.search(line):
+            if code_at(_YAML):
                 out.append(_finding("CODE-005", rel, i, line))
-            if _SQL.search(line):
+            if code_at(_SQL):
                 out.append(_finding("CODE-006", rel, i, line))
-            if _CHMOD.search(line) and not comment:
+            if code_at(_CHMOD) and not comment:
                 out.append(_finding("PERM-001", rel, i, line))
-            if _VERIFY.search(line):
+            if code_at(_VERIFY):
                 out.append(_finding("PERM-005", rel, i, line))
-            m = _TARX.search(line)
+            m = code_at(_TARX)
             if m and not ARCHIVE_SAFE.search("\n".join(lines[max(0, i - 6): i + 2])):
                 rule = "INPUT-005" if re.search(r"(?i)zip", "\n".join(lines[max(0, i - 6): i])) else "INPUT-004"
                 out.append(_finding(rule, rel, i, line))
-        if _CURL.search(line) and not comment:
+        if code_at(_CURL) and not comment:
             out.append(_finding("CODE-007", rel, i, line))
-        if (_ACAO.search(line) or _CORS_CFG.search(line)) and not comment:
+        if (code_at(_ACAO) or code_at(_CORS_CFG)) and not comment:
             out.append(_finding("PERM-003" if creds_file else "PERM-004", rel, i, line))
-        if _DEBUG.search(line) and not comment:
+        if code_at(_DEBUG) and not comment:
             out.append(_finding("PERM-006", rel, i, line))
-        m = _WEAKPW.search(line)
+        m = code_at(_WEAKPW)
         if m and m.group(1).strip("'\"").lower() in WEAK and not comment:
             out.append(_finding("PERM-008", rel, i, line))
         if is_config:
@@ -529,10 +621,13 @@ def check_hygiene(root, files, target_is_dir):
 
 
 # ------------------------------------------------------------------ driver
-def run_checks(target):
-    """Run every check on a scope-approved local target. Returns (findings, scanned_files, root)."""
+def run_checks(target, advisory_db=None):
+    """Run every check on a scope-approved local target.
+    Returns (findings, scanned_files, root, dep_summary). advisory_db: optional custom advisory JSON path."""
     root, files = collect_files(target)
-    findings, scanned = [], []
+    findings, scanned, suppressed = [], [], []
+    advisories, db_info = deps_mod.load_advisory_db(advisory_db)
+    manifests = []
     for p, rel in files:
         ext = os.path.splitext(rel)[1].lower()
         base = os.path.basename(rel)
@@ -544,23 +639,82 @@ def run_checks(target):
         scanned.append(rel)
         lines = text.splitlines()
         findings += check_secrets(rel, text, lines)
+        findings += check_prompt(rel, text)
+        findings += split_secrets.check_split_secrets(rel, text)
+        mkind = deps_mod.manifest_kind(rel)
+        if mkind:
+            df, st = deps_mod.evaluate(rel, mkind, deps_mod.parse_manifest(mkind, text), advisories)
+            findings += df
+            manifests.append(st)
         parsed = None
+        spans = python_spans(text) if ext in (".py", ".pyw") else None
         if ext in (".py", ".pyw"):
             parsed = check_python(rel, text, lines)
             if parsed is not None:
                 findings += parsed
-        findings += check_lines(rel, text, lines, parsed is not None)
+        findings += check_lines(rel, text, lines, parsed is not None, spans)
         if base.lower().startswith("requirements") and ext in (".txt", ".in", ""):
             findings += check_requirements(rel, lines)
         if base == "pyproject.toml":
             findings += check_pyproject(rel, lines)
     findings += check_hygiene(root, files, os.path.isdir(os.path.realpath(target)))
+    findings = apply_inline_ignores(findings, root)
+    by_rel = {rel: p for p, rel in files}
+    line_cache = {}
     seen, uniq = set(), []
     for f in findings:
+        if f["file"] in by_rel and f["line"] > 0 \
+                and not str(f["rule_id"]).upper().startswith("SEC-") and f.get("category") != "secrets":
+            if f["file"] not in line_cache:
+                line_cache[f["file"]] = (_read(by_rel[f["file"]]) or "").splitlines()
+            if _inline_ignored(line_cache[f["file"]], f["line"], f["rule_id"]):
+                suppressed.append(f)
+                continue
         k = (f["rule_id"], f["file"], f["line"])
         if k not in seen:
             seen.add(k)
             uniq.append(f)
     order = {s: i for i, s in enumerate(SEVERITIES)}
     uniq.sort(key=lambda f: (order[f["severity"]], f["file"], f["line"], f["rule_id"]))
-    return uniq, scanned, root
+    run_checks.suppressed = suppressed
+    dep_summary = dict(db_info, manifests=manifests, dependencies=sum(m["dependencies"] for m in manifests),
+                       vulnerable=sum(m["vulnerable"] for m in manifests),
+                       unpinned=sum(m["unpinned"] for m in manifests),
+                       insecure_source=sum(m["insecure_source"] for m in manifests))
+    return uniq, scanned, root, dep_summary
+
+
+# ------------------------------------------------------------------ inline ignore comments
+IGNORE_RE = re.compile(r"(?:spawn-sec-review|sec-review)\s*:\s*ignore(?:\s*[:=]?\s*([A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*))?"
+                       r"|\bnosec\b(?:\s*[:=]?\s*([A-Z]+-\d+(?:\s*,\s*[A-Z]+-\d+)*))?", re.I)
+
+
+def apply_inline_ignores(findings, root):
+    """Drop non-secret findings whose line carries an inline ignore comment.
+
+    Supported markers: "# spawn-sec-review: ignore" and "# nosec", optionally followed by rule ids
+    ("# nosec CODE-001"). Secret findings (any SEC-* rule, secrets category, including .env token lines)
+    are NEVER suppressed by an ignore comment.
+    """
+    cache, out = {}, []
+    for f in findings:
+        if str(f.get("rule_id", "")).upper().startswith("SEC-") or f.get("category") == "secrets" \
+                or f.get("file") in (None, "-") or not f.get("line"):
+            out.append(f)
+            continue
+        rel = f["file"]
+        if rel not in cache:
+            try:
+                with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
+                    cache[rel] = fh.read().splitlines()
+            except OSError:
+                cache[rel] = []
+        lines = cache[rel]
+        line = lines[f["line"] - 1] if 0 < f["line"] <= len(lines) else ""
+        m = IGNORE_RE.search(line)
+        if m:
+            ids = m.group(1) or m.group(2)
+            if not ids or f["rule_id"].upper() in {x.strip().upper() for x in ids.split(",")}:
+                continue
+        out.append(f)
+    return out
