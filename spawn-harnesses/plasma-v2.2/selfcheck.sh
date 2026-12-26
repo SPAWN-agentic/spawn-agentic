@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPAWN|plasma v2.2 self-check: full test suite + CLI smoke checks, from scratch. Offline, local only.
-# Layout-aware: works in the R&D tree (spawn-chat/spawn-lite under packages/) and in the public repo layout
+# Layout-aware: works in the optional local layout (spawn-chat/spawn-lite under packages/) and in the public repo layout
 # (spawn-chat/ and spawn-lite/ as sibling folders next to this directory). Test files that are not present
 # in a given layout are skipped cleanly instead of failing.
 set -u

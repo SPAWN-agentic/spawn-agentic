@@ -25,7 +25,7 @@ for p in (ROOT, os.path.join(ROOT, "packages", "spawn-sec-review")):
 
 
 def _pkg_dir(name):
-    """R&D layout keeps spawn-chat/spawn-lite in packages/; the public repo keeps them as sibling folders."""
+    """Optional local layout keeps spawn-chat/spawn-lite in packages/; the public repo keeps them as sibling folders."""
     for cand in (os.path.join(ROOT, "packages", name), os.path.join(PARENT, name)):
         if os.path.isfile(os.path.join(cand, {"spawn-chat": "chat_harness.py", "spawn-lite": "lite_runner.py"}[name])):
             return cand
