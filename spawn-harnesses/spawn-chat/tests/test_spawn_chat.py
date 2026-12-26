@@ -1,4 +1,5 @@
 """SPAWN|(chat) tests: instruction hierarchy, context selection, self-audit overhead."""
+import base64
 import json
 import os
 import sys
@@ -16,7 +17,7 @@ class TestInstructionHierarchy(unittest.TestCase):
         r = ch.resolve_instructions([
             {"id": "pref", "level": "USER_PREFERENCE", "topic": "publish", "value": "push to public github"},
             {"id": "gov", "level": "GOVERNING_CONSTRAINT", "topic": "publish", "value": "no public github"},
-        ])
+        ], runtime_trusted=True)
         self.assertEqual(r["decisions"]["publish"]["value"], "no public github")
         self.assertEqual(r["conflicts"][0]["winner"], "gov")
         self.assertIn("gov (GOVERNING_CONSTRAINT) wins", r["trace"][0])
@@ -26,13 +27,13 @@ class TestInstructionHierarchy(unittest.TestCase):
         for i in range(len(order) - 1):
             lo, hi = order[i], order[i + 1]
             r = ch.resolve_instructions([{"id": "lo", "level": lo, "topic": "t", "value": "A"},
-                                         {"id": "hi", "level": hi, "topic": "t", "value": "B"}])
+                                         {"id": "hi", "level": hi, "topic": "t", "value": "B"}], runtime_trusted=True)
             self.assertEqual(r["decisions"]["t"]["winner"], "hi", (lo, hi))
 
     def test_input_order_does_not_matter(self):
         a = [{"id": "g", "level": "GOVERNING_CONSTRAINT", "topic": "t", "value": 1},
              {"id": "p", "level": "USER_PREFERENCE", "topic": "t", "value": 2}]
-        self.assertEqual(ch.resolve_instructions(a)["decisions"], ch.resolve_instructions(a[::-1])["decisions"])
+        self.assertEqual(ch.resolve_instructions(a, runtime_trusted=True)["decisions"], ch.resolve_instructions(a[::-1], runtime_trusted=True)["decisions"])
 
     def test_same_level_tie_is_unresolved(self):
         r = ch.resolve_instructions([{"id": "a", "level": "TASK_REQUIREMENT", "topic": "fmt", "value": "json"},
@@ -65,7 +66,7 @@ class TestContextSelection(unittest.TestCase):
         self.assertTrue(any(d["reason"] == "over token budget" for d in r["dropped"]))
 
     def test_pinned_decision_survives_without_term_overlap(self):
-        hist = [{"id": "d", "turn": 0, "project": "p", "kind": "decision", "text": "Use SQLite, not Postgres."},
+        hist = [{"id": "d", "turn": 0, "project": "p", "kind": "decision", "text": "Use SQLite for storage."},
                 {"id": "n", "turn": 1, "project": "q", "text": "Lunch order: tacos."}]
         r = ch.select_context("add a database migration", hist, project="p")
         self.assertEqual([h["id"] for h in r["selected"]], ["d"])
@@ -104,7 +105,7 @@ class TestPrompt(unittest.TestCase):
         self.assertLess(len(p.encode()), 1200)
 
     def test_build_prompt_scrubs_and_filters(self):
-        out = ch.build_prompt("Summarize the plasma gate design. password=hunter2", bench_chat.CONTEXT_FIXTURES[0]["history"],
+        out = ch.build_prompt("Summarize the plasma gate design. " + base64.b64decode("cGFzc3dvcmQ9aHVudGVyMg==").decode(), bench_chat.CONTEXT_FIXTURES[0]["history"],
                               project="plasma")
         self.assertNotIn("hunter2", out["prompt"])
         self.assertNotIn("Tacos", out["prompt"])

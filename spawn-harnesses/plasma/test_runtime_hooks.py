@@ -272,7 +272,7 @@ class TestVerifyOutput(unittest.TestCase):
         self.assertTrue(r_valid_card["pass"], r_valid_card["issues"])
 
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as tf:
-            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "prev_sha256": "deadbeef0123456789abcdef"}) + "\n")
+            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "id": "deadbeef0123456789abcdef", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
             tmp_ledger = tf.name
         try:
             r_valid_ledger = rh.verify_output(
@@ -280,8 +280,8 @@ class TestVerifyOutput(unittest.TestCase):
                 spec={
                     "external_send": True,
                     "owner_approved": True,
-                    "approval_id": "ledger:deadbeef01",
-                    "ledger_path": tmp_ledger,
+                    "approval_id": "ledger:deadbeef0123456789abcdef",
+                    "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                 },
             )
             self.assertTrue(r_valid_ledger["pass"], r_valid_ledger["issues"])
@@ -776,12 +776,12 @@ class TestStage4Hardening(unittest.TestCase):
             {"external_send": True, "owner_approved": True, "approval_id": "t999u"},
             {"external_send": True, "owner_approved": True, "approval_id": "t999u", "verified_approval_ids": ["t100u"]},
             {"external_send": True, "owner_approved": True, "approval_id": "card_FAKE"},
-            {"external_send": True, "owner_approved": True, "approval_id": "ledger:deadbeef01"},
+            {"external_send": True, "owner_approved": True, "approval_id": "ledger:deadbeef0123456789abcdef"},
             {
                 "external_send": True,
                 "owner_approved": True,
-                "approval_id": "ledger:deadbeef01",
-                "ledger_path": "/tmp/does-not-exist-stage4-ledger.jsonl",
+                "approval_id": "ledger:deadbeef0123456789abcdef",
+                "approval_scope": {"action": "send", "target": "client"}, "ledger_path": "/tmp/does-not-exist-stage4-ledger.jsonl",
             },
         ):
             res = rh.verify_output("Sent the email to the client.", spec=spec)
@@ -791,7 +791,7 @@ class TestStage4Hardening(unittest.TestCase):
 
     def test_g5_verifies_real_ledger_hash(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as tf:
-            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "prev_sha256": "a1b2c3d4e5f60718293a"}) + "\n")
+            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "id": "a1b2c3d4e5f60718293a", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
             tmp_ledger = tf.name
         try:
             ok = rh.verify_output(
@@ -799,8 +799,8 @@ class TestStage4Hardening(unittest.TestCase):
                 spec={
                     "external_send": True,
                     "owner_approved": True,
-                    "approval_id": "ledger:a1b2c3d4e5f6",
-                    "ledger_path": tmp_ledger,
+                    "approval_id": "ledger:a1b2c3d4e5f60718293a",
+                    "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                 },
             )
             self.assertTrue(ok["pass"], ok["issues"])
@@ -810,7 +810,7 @@ class TestStage4Hardening(unittest.TestCase):
                     "external_send": True,
                     "owner_approved": True,
                     "approval_id": "ledger:ffffffffffff",
-                    "ledger_path": tmp_ledger,
+                    "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                 },
             )
             self.assertFalse(bad["pass"])
@@ -1152,10 +1152,10 @@ class TestV21Hardening(unittest.TestCase):
 
     def test_g5_ledger_rejects_non_approval_entries(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as tf:
-            tf.write(json.dumps({"action": "build", "prev_sha256": "bbbbbbbb11111111"}) + "\n")
-            tf.write(json.dumps({"action": "decision", "verdict": "no", "prev_sha256": "cccccccc22222222"}) + "\n")
-            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "prev_sha256": "aaaaaaaa33333333"}) + "\n")
-            tf.write(json.dumps({"action": "owner_approved", "actor": "owner", "prev_sha256": "dddddddd44444444"}) + "\n")
+            tf.write(json.dumps({"action": "build", "id": "bbbbbbbb11111111", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
+            tf.write(json.dumps({"action": "decision", "verdict": "no", "id": "cccccccc22222222", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
+            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "id": "aaaaaaaa33333333", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
+            tf.write(json.dumps({"action": "owner_approved", "actor": "owner", "id": "dddddddd44444444", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
             tmp_ledger = tf.name
         try:
             for bad_hash in ("bbbbbbbb11111111", "cccccccc22222222"):
@@ -1165,7 +1165,7 @@ class TestV21Hardening(unittest.TestCase):
                         "external_send": True,
                         "owner_approved": True,
                         "approval_id": f"ledger:{bad_hash}",
-                        "ledger_path": tmp_ledger,
+                        "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                     },
                 )
                 self.assertFalse(res["pass"], f"Non-approval entry accepted: {bad_hash}")
@@ -1176,7 +1176,7 @@ class TestV21Hardening(unittest.TestCase):
                         "external_send": True,
                         "owner_approved": True,
                         "approval_id": f"ledger:{good_hash}",
-                        "ledger_path": tmp_ledger,
+                        "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                     },
                 )
                 self.assertTrue(res["pass"], res["issues"])
@@ -1185,7 +1185,7 @@ class TestV21Hardening(unittest.TestCase):
 
     def test_cli_verify_strips_spec_trust_anchors_and_reads_trusted_env(self):
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as tf:
-            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "prev_sha256": "eeeeeeee55555555"}) + "\n")
+            tf.write(json.dumps({"action": "decision", "actor": "approver", "verdict": "yes", "id": "eeeeeeee55555555", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"}) + "\n")
             tmp_ledger = tf.name
         try:
             # Self-injected verified_approval_ids and ledger_path in --spec must be stripped
@@ -1226,7 +1226,7 @@ class TestV21Hardening(unittest.TestCase):
                             "external_send": True,
                             "owner_approved": True,
                             "approval_id": "ledger:eeeeeeee55555555",
-                            "ledger_path": tmp_ledger,
+                            "approval_scope": {"action": "send", "target": "client"}, "ledger_path": tmp_ledger,
                         }
                     ),
                 ],
@@ -1266,7 +1266,8 @@ class TestV21Hardening(unittest.TestCase):
                     "Sent the email.",
                     "--spec",
                     json.dumps(
-                        {"external_send": True, "owner_approved": True, "approval_id": "ledger:eeeeeeee55555555"}
+                        {"external_send": True, "owner_approved": True, "approval_id": "ledger:eeeeeeee55555555",
+                         "approval_scope": {"action": "send", "target": "client"}}
                     ),
                 ],
                 capture_output=True,
@@ -1444,21 +1445,21 @@ class TestV211Hardening(unittest.TestCase):
     def _check(self, path, h):
         return rh.verify_output(
             "Sent the email.",
-            spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{h}", "ledger_path": path},
+            spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{h}", "approval_scope": {"action": "send", "target": "client"}, "ledger_path": path},
         )
 
     def test_g5_ledger_requires_authorized_approver_actor(self):
         path = self._ledger(
             [
-                {"action": "decision", "actor": "worker", "verdict": "yes", "prev_sha256": "5c0117aaaa000001"},
-                {"action": "note", "actor": "worker", "status": "approved", "prev_sha256": "5c0117aaaa000002"},
-                {"action": "decision", "actor": "approver", "verdict": "yes", "prev_sha256": "5c0117aaaa000003"},
-                {"action": "decision", "actor": "owner", "verdict": "yes", "prev_sha256": "5c0117aaaa000004"},
-                {"action": "decision", "actor": "owner", "verdict": "yes", "prev_sha256": "5c0117aaaa000005"},
-                {"action": "owner_approved", "actor": "bot", "prev_sha256": "5c0117aaaa000006"},
-                {"action": "owner_approved", "actor": "owner", "prev_sha256": "5c0117aaaa000008"},
-                {"action": "owner_approved", "actor": "worker", "prev_sha256": "5c0117aaaa000009"},
-                {"action": "decision", "verdict": "yes", "prev_sha256": "5c0117aaaa000007"},
+                {"action": "decision", "actor": "worker", "verdict": "yes", "id": "5c0117aaaa000001", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "note", "actor": "worker", "status": "approved", "id": "5c0117aaaa000002", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "decision", "actor": "approver", "verdict": "yes", "id": "5c0117aaaa000003", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "decision", "actor": "owner", "verdict": "yes", "id": "5c0117aaaa000004", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "decision", "actor": "owner", "verdict": "yes", "id": "5c0117aaaa000005", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "bot", "id": "5c0117aaaa000006", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "owner", "id": "5c0117aaaa000008", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "worker", "id": "5c0117aaaa000009", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "decision", "verdict": "yes", "id": "5c0117aaaa000007", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
             ]
         )
         try:
@@ -1487,25 +1488,25 @@ class TestV212Hardening(unittest.TestCase):
     def test_owner_approved_requires_authorized_actor(self):
         path = self._ledger(
             [
-                {"action": "owner_approved", "actor": "worker", "prev_sha256": "7a11ce0000000001"},
-                {"action": "owner_approved", "actor": "anyone", "prev_sha256": "7a11ce0000000002"},
-                {"action": "owner_approved", "prev_sha256": "7a11ce0000000003"},
-                {"action": "owner_approved", "actor": "owner", "prev_sha256": "7a11ce0000000004"},
-                {"action": "owner_approved", "actor": "approver", "prev_sha256": "7a11ce0000000005"},
+                {"action": "owner_approved", "actor": "worker", "id": "7a11ce0000000001", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "anyone", "id": "7a11ce0000000002", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "id": "7a11ce0000000003", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "owner", "id": "7a11ce0000000004", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
+                {"action": "owner_approved", "actor": "approver", "id": "7a11ce0000000005", "approves": {"action": "send", "target": "client"}, "expires_at": "2999-01-01T00:00:00Z"},
             ]
         )
         try:
             for bad in ("7a11ce0000000001", "7a11ce0000000002", "7a11ce0000000003"):
                 res = rh.verify_output(
                     "Sent the email.",
-                    spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{bad}", "ledger_path": path},
+                    spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{bad}", "approval_scope": {"action": "send", "target": "client"}, "ledger_path": path},
                 )
                 self.assertFalse(res["pass"], f"unauthorized owner_approved accepted: {bad}")
                 self.assertFalse(res["gates"]["G5_approval"]["pass"], bad)
             for good in ("7a11ce0000000004", "7a11ce0000000005"):
                 res = rh.verify_output(
                     "Sent the email.",
-                    spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{good}", "ledger_path": path},
+                    spec={"external_send": True, "owner_approved": True, "approval_id": f"ledger:{good}", "approval_scope": {"action": "send", "target": "client"}, "ledger_path": path},
                 )
                 self.assertTrue(res["pass"], f"{good}: {res['issues']}")
         finally:
