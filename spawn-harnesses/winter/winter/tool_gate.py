@@ -310,6 +310,8 @@ def inspect_shell(cmd):
         publish.append("git push")
     if "alias_exec" in git_flags:
         publish.append("git shell-exec alias (-c alias.<name>=!...)")
+    if "alias_config_write" in git_flags:
+        publish.append("git config write to alias.* (persistent shell alias)")
     if "ssh_command" in git_flags:
         publish.append("git core.sshCommand / GIT_SSH_COMMAND override")
     if "exec_upload" in git_flags:
@@ -405,6 +407,54 @@ def _git_cfg_flags(v, from_env, found):
         found.add("exec_upload")
 
 
+# 1.3.2: 'git config' writes to alias.* persist a shell alias ('!...') that runs on the next git call
+_GIT_CFG_READ_OPS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--get-color",
+                     "--get-colorbool", "--name-only", "--show-origin", "--show-scope"}
+_GIT_CFG_WRITE_OPS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section",
+                      "set", "unset", "rename-section", "remove-section"}
+_GIT_CFG_VALUE_OPTS = {"--file", "-f", "--blob", "--type", "-t", "--default", "--comment", "--value"}
+_GIT_CFG_ALIAS_KEY = re.compile(r"(?i)^(?:alias\..+|section\..*)$")
+
+
+def _git_config_alias_write(args):
+    """True when 'git config ...' writes, renames or removes an alias.* key (reads stay allowed)."""
+    ops, positionals, i = set(), [], 0
+    while i < len(args):
+        a = args[i]
+        low = a.lower()
+        if a == "--":
+            positionals += args[i + 1:]
+            break
+        if a.startswith("-") and a != "-":
+            name = low.split("=", 1)[0]
+            ops.add(name)
+            if name in _GIT_CFG_VALUE_OPTS and "=" not in a:
+                i += 2
+                continue
+            if a.startswith("-f") and not a.startswith("--") and len(a) > 2:
+                ops.add("-f")  # attached -f<file>
+            i += 1
+            continue
+        positionals.append(a)
+        i += 1
+    if ops & {"--edit", "-e"}:
+        return True  # interactive edit can add any alias
+    keys = [p for p in positionals if re.match(r"(?i)^alias\.", p) or re.match(r"(?i)^alias\.[^=]*=", p)]
+    if ops & {"--rename-section", "rename-section"}:
+        keys += [p for p in positionals if re.match(r"(?i)^alias$", p)]
+    if not keys:
+        return False
+    if ops & _GIT_CFG_WRITE_OPS or {p.lower() for p in positionals[:1]} & _GIT_CFG_WRITE_OPS:
+        return True
+    if ops & {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--get-color",
+              "--get-colorbool"}:
+        return False
+    # 'git config alias.x' alone reads; 'git config alias.x value' or 'git config alias.x=value' writes
+    alias_inline_value = any("=" in k for k in keys)
+    idx = positionals.index(keys[0])
+    return alias_inline_value or len(positionals) > idx + 1
+
+
 def _git_flags(cmd):
     """Detect git invocations that publish, destroy, or run arbitrary commands.
 
@@ -460,6 +510,8 @@ def _git_flags(cmd):
                 k += 1
             if sub == "push":
                 found.add("push")
+            elif sub == "config" and _git_config_alias_write(args):
+                found.add("alias_config_write")
             elif sub == "reset" and any(a.lower() == "--hard" for a in args):
                 found.add("destructive")
             elif sub == "clean" and any(

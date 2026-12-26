@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.2 (2026-12-26)
+
+Small hardening release.
+
+### Tool-call gate
+
+- `git config` writes to `alias.*` are gated as publish_or_destructive (`PUBLISH_NOT_APPROVED` unless
+  owner-approved from a verified origin). Covers `--global`, `--local`, `--system`, `--worktree`,
+  `--file` / `-f`, `--add`, `--replace-all`, `--unset`, `--unset-all`, `--rename-section`,
+  `--remove-section`, the `set` / `unset` subcommands, `alias.name=value`, `--edit` / `-e`, and the
+  same commands nested in `sh -c` or behind wrappers such as `env`. Reads (`--get`, `--get-all`,
+  `--get-regexp`, `--list`, or a bare `git config alias.name`) and writes to other keys stay allowed.
+
+### scan
+
+- `winter scan --out FILE` writes only a new file. An existing file is refused with `OUT_REFUSED` (exit 2)
+  unless `--force` is passed. A symlink is refused even with `--force`, and so is a directory.
+
+### gauntlet
+
+- 66 probes in `--self` mode (4 new, G-63 to G-66, for `git config` alias writes).
+
+
 ## 1.3.1 (2026-12-26)
 
 Security release addressing the third-party security review of 1.3.0 and our internal audit.

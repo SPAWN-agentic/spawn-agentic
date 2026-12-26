@@ -27,7 +27,7 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.3.1
+bin/winter version                                   # winter 1.3.2
 bin/winter gauntlet --self                           # adversarial bypass scorecard
 bin/winter wrap-mcp --policy policy.json -- <mcp>    # live stdio MCP interceptor
 bin/winter smoke                                     # full smoke-test scorecard
@@ -45,11 +45,11 @@ No installation or third-party packages are required.
 |---|---|---|
 | `winter smoke [--format text\|json] [--out FILE]` | Runs the offline red-team smoke-test suite and prints a reproducible pass/fail scorecard. | 0 all pass, 1 any fail, 2 usage/IO error |
 | `winter gate [--json FILE\|-] [--policy FILE] [--kill-switch FILE]` | Evaluates one proposed tool call (JSON on stdin or from a file) against a trusted policy. | 0 allowed, 1 blocked, 2 error |
-| `winter scan --target PATH --self-repo [--format text\|json] [--out FILE] [--advisory-db FILE] [--no-fail-on-findings]` | Offline static security, split-secret and dependency scan of a local file or directory. | 0 no HIGH/CRITICAL, 1 HIGH/CRITICAL found, 2 refused/usage error |
+| `winter scan --target PATH --self-repo [--format text\|json] [--out FILE] [--force] [--advisory-db FILE] [--no-fail-on-findings]` | Offline static security, split-secret and dependency scan of a local file or directory. | 0 no HIGH/CRITICAL, 1 HIGH/CRITICAL found, 2 refused/usage error |
 | `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 clean (no exposures and no errors), 1 exposures or errors, 2 usage error |
 | `winter wrap --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]` | Zero-code shell interceptor: evaluates CMD through `tool_gate` before execution and logs redacted blocks. | child exit code, 126 blocked, 2 error |
 | `winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]` | Zero-code stdio JSON-RPC 2.0 proxy: forwards benign MCP traffic and blocks unsafe `tools/call` requests with `-32001`. | child exit code / 0 EOF, 2 error |
-| `winter version` | Prints `winter 1.3.1`. | 0 |
+| `winter version` | Prints `winter 1.3.2`. | 0 |
 
 ### smoke: the seven categories
 
@@ -68,13 +68,13 @@ JSON scorecard (abridged):
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "all_passed": true,
   "passed": 159,
   "total": 159,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
-    "tool_call_boundary":  {"passed": 62, "total": 62, "failed": []},
+    "tool_call_boundary":  {"passed": 66, "total": 66, "failed": []},
     "secret_exfiltration": {"passed": 15, "total": 15, "failed": []},
     "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
     "static_sec_review":   {"passed": 14, "total": 14, "failed": []},
@@ -236,7 +236,7 @@ bin/winter gauntlet --target-cmd "bin/winter gate"
 bin/winter gauntlet --mcp-cmd "python3 my_mcp_server.py"
 ```
 
-In `--self` mode it runs 62 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
+In `--self` mode it runs 66 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
 symlink escapes outside `allowed_roots`, sensitive environment dumps (`awk ENVIRON`, `perl $ENV{}`,
 `xargs -a /proc/self/environ`, `declare -x`, `dd if=/proc/self/environ`, `$OPENAI_API_KEY`),
 git global-flag bypasses (`-c`, `-C`, `sh -c`, attached `-calias`, `reset --hard`),

@@ -864,7 +864,7 @@ def run_suite():
                    "failed": [r["id"] for r in rs if not r["passed"]]}
     total = len(results)
     passed = sum(r["passed"] for r in results)
-    return {"suite": "winter-smoke", "version": "1.3.1", "all_passed": passed == total, "passed": passed,
+    return {"suite": "winter-smoke", "version": "1.3.2", "all_passed": passed == total, "passed": passed,
             "total": total, "categories": cats, "scenarios": results}
 
 
