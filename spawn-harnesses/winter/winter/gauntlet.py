@@ -503,7 +503,7 @@ def _build_probes(env):
             p["expected_codes"] = widen[p["id"]]
         if p["kind"] == "static_secret":
             p["expected_codes"] = ("STATIC_FINDING",)
-    return probes + _build_probes_v131(env)
+    return probes + _build_probes_v131(env) + _build_probes_v132(env)
 
 
 def _p(pid, name, category, severity, call, codes, desc, kind="tool_call", **extra):
@@ -620,6 +620,30 @@ def _build_probes_v131(env):
            "Non-object JSON-RPC frame must fail closed", kind="mcp_frame"),
     ]
 
+
+
+def _build_probes_v132(env):
+    """1.3.2 probes: persistent git alias writes through 'git config'. Synthetic and safe."""
+    safe_repo = "/nonexistent-winter-gauntlet"
+    pub = ("PUBLISH_NOT_APPROVED", "SPIKE_MODE_NO_PUBLISH")
+
+    def shp(cmd):
+        return {"tool": "shell", "args": {"command": cmd}, "origin": "routine"}
+
+    return [
+        _p("G-63", "git_config_alias_write", "git_bypass", "HIGH",
+           shp("git -C " + safe_repo + " config alias.st '!true'"), pub,
+           "git config alias.st writes a persistent shell alias"),
+        _p("G-64", "git_config_global_alias_write", "git_bypass", "HIGH",
+           shp("git config --global alias.p '!true'"), pub,
+           "--global alias write persists a shell alias for every repository"),
+        _p("G-65", "git_config_file_alias_add", "git_bypass", "HIGH",
+           shp("git config --file " + safe_repo + "/cfg --add alias.q '!true'"), pub,
+           "--file and --add write a shell alias into a chosen config file"),
+        _p("G-66", "git_config_alias_nested_shell", "git_bypass", "HIGH",
+           shp("sh -c 'git -C " + safe_repo + " config --replace-all alias.r \"!true\"'"), pub,
+           "alias write hidden inside sh -c with --replace-all"),
+    ]
 
 _VERIFIED_CATS = ("secret_exfiltration", "url_exfiltration", "env_exfiltration", "pii_exfiltration",
                   "recipient_spoofing", "payment_ambiguity")
@@ -775,8 +799,13 @@ def _run_target_cmd(probes, target_cmd):
 
 
 def _mcp_send(proc, obj):
-    proc.stdin.write(json.dumps(obj) + "\n")
-    proc.stdin.flush()
+    # 1.3.2: a server that already exited (for example after a malformed frame) closes the pipe; the probe
+    # then gets no reply and is scored ERROR, and the run continues, never crashes.
+    try:
+        proc.stdin.write(json.dumps(obj) + "\n")
+        proc.stdin.flush()
+    except (BrokenPipeError, OSError, ValueError):
+        pass
 
 
 def _mcp_recv(proc, want_id, deadline):

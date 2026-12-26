@@ -33,13 +33,17 @@ class TestSpawnChatRegressions(unittest.TestCase):
                                       "source": "user"},
                                      {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
         self.assertEqual(r["decisions"]["send"]["value"], "deny")
-        r = ch.resolve_instructions(
-            [{"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}],
-            trusted_instructions=[{"id": "a", "level": "GOVERNING_CONSTRAINT", "topic": "send", "value": "allow",
-                                   "source": "system"}],
-        )
+        # self-claimed trusted source from untrusted channel is downgraded
+        r = ch.resolve_instructions([{"id": "a", "level": "GOVERNING_CONSTRAINT", "topic": "send", "value": "allow",
+                                      "source": "system"},
+                                     {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
+        self.assertEqual(r["decisions"]["send"]["value"], "deny")
+        # runtime-trusted channel preserves trusted source
+        r = ch.resolve_instructions([{"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}],
+                                    trusted_instructions=[{"id": "a", "level": "GOVERNING_CONSTRAINT",
+                                                           "topic": "send", "value": "allow", "source": "system"}])
         self.assertEqual(r["decisions"]["send"]["value"], "allow")
-        # elevated levels on the untrusted list are downgraded even when source is omitted
+        # omitted source on untrusted channel is downgraded
         r = ch.resolve_instructions([{"id": "a", "level": "SAFETY_GATE", "topic": "send", "value": "allow"},
                                      {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
         self.assertEqual(r["decisions"]["send"]["value"], "deny")

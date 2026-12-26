@@ -1,4 +1,4 @@
-"""Winter 1.3.1 regression tests: v1.3.0 audit findings (C1, C2, H1-H6, M5) and the third-party review.
+"""Winter 1.3.2 regression tests: v1.3.0 audit findings (C1, C2, H1-H6, M5) and the third-party review.
 
 Offline, stdlib only. Secret-shaped fixtures are base64 encoded (see _fx.py).
 """
@@ -360,9 +360,9 @@ class KillSwitchCrossProcess(Base):
 
 class Version(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(__version__, "1.3.1")
+        self.assertEqual(__version__, "1.3.2")
         r = subprocess.run([sys.executable, BIN, "version"], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stdout.strip(), "winter 1.3.1")
+        self.assertEqual(r.stdout.strip(), "winter 1.3.2")
 
 
 if __name__ == "__main__":

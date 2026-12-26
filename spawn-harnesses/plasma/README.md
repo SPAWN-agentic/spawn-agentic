@@ -1,4 +1,4 @@
-# SPAWN|plasma (v2)
+# SPAWN|plasma v2.1.3
 
 SPAWN|plasma is a small, dependency-free Python toolkit that adds deterministic checks around an AI agent. It does not call a model. Each hook reads text and returns a JSON verdict that an agent or a host runtime can act on.
 
@@ -31,6 +31,8 @@ Each command accepts --text, --file (with --raw-file for plain text) or --json, 
 - Verified approval IDs: t... or card_... approval IDs pass only when the trusted host lists them in verified_approval_ids or in the SPAWN_VERIFIED_APPROVAL_IDS environment variable. The CLI ignores these fields if they are injected through --spec.
 - Public contact emails: every email is redacted by default. Pass allow_public_emails to keep your own public contact addresses visible.
 - Approver roles: a ledger entry counts as an approval only when its actor is owner, approver or admin.
+- Ledger approval binding (v2.1.3): a ledger:HASH approval ID must equal the entry's id or approval_id, or be a 12+ character prefix of the sha256 of the entry's JSON line. The entry must name what it approves (approves: {action, target, amount}) and carry expires_at, and the caller must pass the matching approval_scope. An approval is used once when external_send is set (or consume_approval is true); uses are recorded in <ledger>.consumed.
+- Routing and claim checks are keyword tripwires. They cover common paraphrases (relay, dispatch, Venmo, Zelle, move funds, push to production, purge) but cannot read intent, so keep the approval gates on.
 
 ## Run the tests
 

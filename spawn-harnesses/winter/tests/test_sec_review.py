@@ -582,7 +582,7 @@ class ReportExport(unittest.TestCase):
         self.assertEqual(written, out)
         self.assertEqual(json.loads(written)["schema_version"], "1.1")
         self.assert_no_raw(written)
-        rc, out, err = run_cli("--target", self.clean, "--self-repo", "--format", "json", "--out", path)
+        rc, out, err = run_cli("--target", self.clean, "--self-repo", "--format", "json", "--out", path, "--force")
         self.assertEqual(rc, 0)
 
     def test_out_text(self):

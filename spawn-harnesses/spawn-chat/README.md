@@ -13,12 +13,21 @@ This package is independent. It does not import `plasma_core` and does not depen
 
 ## Layout
 
-- `chat_harness.py` — public API (`resolve_instructions`, `select_context`, `build_prompt`, `check_answer`)
-- `local_runtime.py` — self-contained scrub and output-gate helpers
-- `prompt.txt` — lean always-on prompt
-- `bench_chat.py` — measured fixture benchmark
-- `measure_prompts.py` — prompt size helper
-- `tests/` — unit tests
+- `chat_harness.py`: public API (`resolve_instructions`, `select_context`, `build_prompt`, `check_answer`)
+- `local_runtime.py`: generated, self-contained copy of the plasma-v2.2 gate, scrubber and marker neutralizer (rebuild with `plasma-v2.2/tools/bundle_runtime.py`)
+- `prompt.txt`: lean always-on prompt
+- `bench_chat.py`: measured fixture benchmark
+- `measure_prompts.py`: prompt size helper
+- `tests/`: unit tests
+
+## Trust model
+
+- Only instructions passed through `trusted_instructions` (or with `runtime_trusted=True`) may hold the
+  `GOVERNING_CONSTRAINT` or `SAFETY_GATE` level. Caller instructions that claim them, with or without a
+  `source`, are downgraded to `USER_PREFERENCE`.
+- Instruction ids and topics may not contain line breaks or control characters.
+- History `kind` and `project` are trusted metadata: the runtime sets them, because a `decision` item is
+  pinned. Items from another project are dropped unless `allow_cross_project=True`.
 
 ## Run
 

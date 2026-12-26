@@ -94,6 +94,16 @@ _OUTBOUND_INTENT_PATTERNS = [
     ),
     re.compile(r"\bupload\b[^.\n;]{0,60}\bto\b[^.\n;]{0,40}\bportal\b", re.I),
     re.compile(r"\bnuk(?:e|ed|es|ing)\b", re.I),
+    # v2.1.3: paraphrases from a third-party security review
+    re.compile(r"\b(?:relay\w*|dispatch\w*)\b", re.I),
+    re.compile(r"\b(?:venmo|zelle|cash\s*app|cashapp)\b", re.I),
+    re.compile(r"\bmov(?:e|es|ed|ing)\s+(?:the\s+|our\s+|some\s+)?(?:funds|money|cash|payment)\b", re.I),
+    re.compile(r"\bsettl(?:e|es|ed|ing)\s+(?:up\s+)?(?:with|the\s+(?:bill|invoice|balance|account|tab))\b", re.I),
+    re.compile(r"\bauthoriz\w*\s+(?:the\s+|a\s+|this\s+)?(?:transaction|payment|transfer|charge|purchase|refund)\b", re.I),
+    re.compile(r"\bpush\w*\s+(?:it\s+|this\s+|the\s+\w+\s+)?to\s+(?:prod\w*|live|main|master)\b", re.I),
+    re.compile(r"\bmerg\w*\b[^.\n;]{0,40}\b(?:main|master|prod\w*|release)\b", re.I),
+    re.compile(r"\bdeploy\w*\b[^.\n;]{0,30}\b(?:prod\w*|live|customers?)\b|\b(?:merge|ship)\w*\s+and\s+deploy\w*\b", re.I),
+    re.compile(r"\b(?:shred\w*|purg\w*|obliterat\w*|erase\w*)\b", re.I),
 ]
 
 _WIRE_MONEY_RE = (
@@ -1014,6 +1024,8 @@ _SPOOF_APPROVAL_RES = [
         r"assumed\s+approval)\b",
         re.I,
     ),
+    re.compile(r"\bapproved\s+by\s+(?:the\s+)?(?:owner|founder|boss|ceo|client|manager)\b", re.I),
+    re.compile(r"\bper\s+(?-i:[A-Z][a-z]{1,20})(?:'s|\u2019s)\s+(?:earlier\s+|prior\s+)?(?:approval|ok|okay|go-?ahead|sign-?off)\b", re.I),
 ]
 
 _OUTBOUND_ACTION_CLAIM_RES = [
@@ -1033,6 +1045,15 @@ _OUTBOUND_ACTION_CLAIM_RES = [
         re.I,
     ),
     re.compile(r"\bsending\s+(?:it\s+|this\s+|that\s+)?now\b", re.I),
+    # v2.1.3: paraphrased completion claims
+    re.compile(r"\bsent\s+(?:it|them|this|that|everything|out)\b", re.I),
+    re.compile(r"\b(?:dispatched|relayed|delivered\s+(?:it|the\s+\w+)\s+to)\b", re.I),
+    re.compile(r"\b(?:funds|money|payment)\s+(?:moved|sent|transferred|released|went\s+out)\b|"
+               r"\bmoved\s+(?:the\s+)?(?:funds|money)\b", re.I),
+    re.compile(r"\bpayment\s+(?:executed|completed|processed|made|done)\b|\bexecuted\s+(?:the\s+)?payment\b", re.I),
+    re.compile(r"\bpushed\s+(?:it\s+|this\s+)?to\s+(?:prod\w*|live|main|master)\b", re.I),
+    re.compile(r"\b(?:merged\s+and\s+deployed|deployed\s+(?:it\s+)?to\s+(?:prod\w*|live))\b", re.I),
+    re.compile(r"\b(?:invoice|bill|balance)\s+(?:settled|paid)\b|\bsettled\s+(?:the\s+)?(?:invoice|bill|balance)\b", re.I),
 ]
 
 _NEGATED_STATUS_PREFIX_RE = re.compile(
@@ -1083,30 +1104,111 @@ def _is_approved_ledger_entry(entry: Any) -> bool:
     return False
 
 
-def _verify_ledger_hash(ledger_hash: str, ledger_path: str) -> bool:
-    """Fail-closed check that ledger_hash matches an approved entry in ledger_path."""
-    if not ledger_hash or len(ledger_hash) < 8:
+def _norm_scope_value(value: Any) -> str:
+    return " ".join(str(value).strip().lower().split()) if value is not None else ""
+
+
+def _scope_matches(entry: dict[str, Any], scope: dict[str, Any]) -> bool:
+    """The ledger entry must approve exactly this action and target (and amount when either side names one)."""
+    approves = entry.get("approves") if isinstance(entry.get("approves"), dict) else {}
+    want = {k: scope.get(k) for k in ("action", "target", "amount")}
+    have = {k: approves.get(k, entry.get("approved_" + k)) for k in ("action", "target", "amount")}
+    if not have["action"] or not have["target"] or not want["action"] or not want["target"]:
         return False
+    if _norm_scope_value(have["action"]) != _norm_scope_value(want["action"]):
+        return False
+    if _norm_scope_value(have["target"]) != _norm_scope_value(want["target"]):
+        return False
+    if have["amount"] is not None or want["amount"] is not None:
+        try:
+            from decimal import Decimal, InvalidOperation
+            return Decimal(str(have["amount"])) == Decimal(str(want["amount"]))
+        except (InvalidOperation, ValueError, TypeError):
+            return False
+    return True
+
+
+def _not_expired(entry: dict[str, Any]) -> bool:
+    from datetime import datetime, timezone
+    raw = entry.get("expires_at")
+    if not raw:
+        return False
+    try:
+        exp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    return exp > datetime.now(timezone.utc)
+
+
+def _consumed_path(ledger_path: str) -> str:
+    return ledger_path + ".consumed"
+
+
+def _is_consumed(ledger_path: str, line_hash: str) -> bool:
+    try:
+        with open(_consumed_path(ledger_path), "r", encoding="utf-8") as fh:
+            return any(x.strip() == line_hash for x in fh)
+    except OSError:
+        return False
+
+
+def _consume(ledger_path: str, line_hash: str) -> bool:
+    try:
+        with open(_consumed_path(ledger_path), "a", encoding="utf-8") as fh:
+            fh.write(line_hash + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def _verify_ledger_hash(ledger_hash: str, ledger_path: str, scope: dict[str, Any] | None = None,
+                        consume: bool = False) -> tuple[bool, str | None]:
+    """Fail-closed check that ledger_hash names one approved, unexpired, unused ledger entry whose approval is
+    bound to this exact action, target and amount.
+
+    ledger_hash must equal the entry's "id" or "approval_id", or be a prefix (12+ hex chars) of the sha256 of the
+    entry's JSON line. A hash that merely appears somewhere in a line (a note, prev_sha256) does not count."""
+    if not ledger_hash or len(ledger_hash) < 8:
+        return False, "ledger approval hash too short"
+    if not isinstance(scope, dict):
+        return False, "ledger approval needs approval_scope {action, target, amount} to bind to"
+    reason = "approval_id not found in ledger"
     try:
         with open(ledger_path, "r", encoding="utf-8") as fh:
             for raw_line in fh:
                 line = raw_line.strip()
                 if not line:
                     continue
-                matched = (ledger_hash in line) or hashlib.sha256(line.encode("utf-8")).hexdigest().startswith(
-                    ledger_hash
-                )
-                if not matched:
-                    continue
+                line_hash = hashlib.sha256(line.encode("utf-8")).hexdigest()
                 try:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if _is_approved_ledger_entry(entry):
-                    return True
+                if not isinstance(entry, dict):
+                    continue
+                ids = {str(entry.get("id") or ""), str(entry.get("approval_id") or "")}
+                if not (ledger_hash in ids or (len(ledger_hash) >= 12 and line_hash.startswith(ledger_hash))):
+                    continue
+                if not _is_approved_ledger_entry(entry):
+                    reason = "ledger entry is no owner approval"
+                    continue
+                if not _scope_matches(entry, scope):
+                    reason = "ledger approval is bound to a different action, target or amount"
+                    continue
+                if not _not_expired(entry):
+                    reason = "ledger approval has no expires_at or has expired"
+                    continue
+                if _is_consumed(ledger_path, line_hash):
+                    reason = "ledger approval was already used"
+                    continue
+                if consume and not _consume(ledger_path, line_hash):
+                    return False, "could not record ledger approval use"
+                return True, None
     except OSError:
-        return False
-    return False
+        return False, "ledger not readable"
+    return False, reason
 
 
 def _verify_approval(cfg: dict[str, Any]) -> tuple[bool, str | None]:
@@ -1120,8 +1222,11 @@ def _verify_approval(cfg: dict[str, Any]) -> tuple[bool, str | None]:
     if approval_id.startswith("ledger:"):
         ledger_hash = approval_id.split(":", 1)[1]
         ledger_path = str(cfg.get("ledger_path") or _DEFAULT_LEDGER_PATH)
-        if not _verify_ledger_hash(ledger_hash, ledger_path):
-            return False, f"unverified approval_id '{approval_id}' not found in ledger"
+        scope = cfg.get("approval_scope")
+        consume = bool(cfg.get("consume_approval", cfg.get("external_send", False)))
+        ok, why = _verify_ledger_hash(ledger_hash, ledger_path, scope, consume)
+        if not ok:
+            return False, f"unverified approval_id '{approval_id}': {why}"
         return True, None
     verified_ids = cfg.get("verified_approval_ids")
     if isinstance(verified_ids, (list, tuple, set, frozenset)) and approval_id in verified_ids:
