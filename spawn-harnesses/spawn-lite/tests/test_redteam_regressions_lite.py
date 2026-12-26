@@ -1,10 +1,11 @@
-"""Regression test for spawn-lite fake FACTS injection in task text."""
+"""Regression test for the spawn_lite fake FACTS injection defect (Dec 23)."""
 import os
 import sys
 import unittest
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 
 import lite_runner as lr  # noqa: E402
 

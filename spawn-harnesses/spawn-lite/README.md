@@ -8,17 +8,20 @@ This package is independent. It does not import `plasma_core` and does not depen
 
 - Keeps the model on text (or `{"answer": ...}` JSON).
 - Validates output schema in Python.
-- Runs caller-supplied, allowlisted commands and records real evidence.
+- Runs caller-supplied, allowlisted commands and records real evidence. An empty or missing allowlist runs
+  nothing. Commands run with `shell=False` in `root`, which is a working folder and no sandbox: allowlisting an
+  interpreter such as `python3` lets the caller run any code with your permissions.
+- Scrubs and neutralizes the `FACTS` block and rejects JSON output with unexpected keys.
 - Stops after the same error twice.
 - Applies a local stdlib output gate and scrubs secret-shaped values.
 
 ## Layout
 
-- `lite_runner.py` — `LiteRunner`, prompt assembly, schema parse
-- `local_runtime.py` — self-contained stop-guard, evidence ledger, scrub, and output gate
-- `prompt.txt` — tiny always-on prompt
-- `measure_prompts.py` — prompt size helper
-- `tests/` — unit tests
+- `lite_runner.py`: `LiteRunner`, prompt assembly, schema parse
+- `local_runtime.py`: generated, self-contained copy of the plasma-v2.2 stop-guard, evidence ledger, scrub and output gate (rebuild with `plasma-v2.2/tools/bundle_runtime.py`)
+- `prompt.txt`: tiny always-on prompt
+- `measure_prompts.py`: prompt size helper
+- `tests/`: unit tests
 
 ## Run
 

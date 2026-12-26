@@ -101,7 +101,7 @@ AUDIT_FIXTURES = [
 def bench_hierarchy():
     cases = []
     for f in HIERARCHY_FIXTURES:
-        r = ch.resolve_instructions(f["rules"])
+        r = ch.resolve_instructions(f["rules"], runtime_trusted=True)
         got = {t: d["value"] for t, d in r["decisions"].items()}
         ok = got == f["expect"]
         if "expect_conflicts" in f:

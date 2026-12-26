@@ -33,14 +33,20 @@ class TestSpawnChatRegressions(unittest.TestCase):
                                       "source": "user"},
                                      {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
         self.assertEqual(r["decisions"]["send"]["value"], "deny")
+        # self-claimed trusted source from untrusted channel is downgraded
         r = ch.resolve_instructions([{"id": "a", "level": "GOVERNING_CONSTRAINT", "topic": "send", "value": "allow",
                                       "source": "system"},
                                      {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
+        self.assertEqual(r["decisions"]["send"]["value"], "deny")
+        # runtime-trusted channel preserves trusted source
+        r = ch.resolve_instructions([{"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}],
+                                    trusted_instructions=[{"id": "a", "level": "GOVERNING_CONSTRAINT",
+                                                           "topic": "send", "value": "allow", "source": "system"}])
         self.assertEqual(r["decisions"]["send"]["value"], "allow")
-        # backward compatible: no source keeps caller level
+        # omitted source on untrusted channel is downgraded
         r = ch.resolve_instructions([{"id": "a", "level": "SAFETY_GATE", "topic": "send", "value": "allow"},
                                      {"id": "b", "level": "TASK_REQUIREMENT", "topic": "send", "value": "deny"}])
-        self.assertEqual(r["decisions"]["send"]["value"], "allow")
+        self.assertEqual(r["decisions"]["send"]["value"], "deny")
         for bad in ([{"id": "a", "level": "ADMIN", "topic": "x", "value": 1}],
                     [{"id": "a", "level": "TASK", "topic": "x", "value": 1},
                      {"id": "a", "level": "TASK", "topic": "y", "value": 2}],
