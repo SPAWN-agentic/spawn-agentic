@@ -12,9 +12,11 @@ Findings never carry the reconstructed value: only the rule id, secret kind, fil
 preview such as "sk-...[REDACTED]". Heuristic, not data-flow analysis (see README limits).
 """
 import ast
+import base64
 import math
 import os
 import re
+import unicodedata
 from collections import Counter
 
 RULE = "SEC-004"
@@ -49,12 +51,43 @@ def _entropy(s):
     return -sum(c / n * math.log2(c / n) for c in Counter(s).values()) if n else 0.0
 
 
+_INVIS_RE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+    "\u202a-\u202e\u2060-\u206f\ufe00-\ufe03\ufe0e\ufe0f\ufeff\ufff9-\ufffb]"
+)
+_CONF = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u0455": "s",
+    "\u04bb": "h", "\u0501": "d", "\u051b": "q", "\u051d": "w", "\u0261": "g",
+    "\u04cf": "l", "\u03f3": "j",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0425": "X", "\u0405": "S", "\u0406": "I", "\u0408": "J", "\u04c0": "I",
+    "\u03b1": "a", "\u03bf": "o", "\u03c1": "p", "\u03bd": "v", "\u03ba": "k",
+    "\u03c4": "t", "\u03b9": "i", "\u03c5": "u", "\u03f2": "c",
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H",
+    "\u0399": "I", "\u039a": "K", "\u039c": "M", "\u039d": "N", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+})
+
+
+def _norm_secret_text(value):
+    t = unicodedata.normalize("NFKC", value)
+    t = _INVIS_RE.sub("", t)
+    return t.translate(_CONF)
+
+
 def _classify(value):
     """(kind, preview) if value contains a provider-shaped, non-placeholder secret."""
-    for kind, pat, prev in KINDS:
-        m = pat.search(value)
-        if m and not PLACEHOLDER.search(m.group(0)):
-            return kind, prev
+    cands = (value,)
+    norm = _norm_secret_text(value)
+    if norm != value:
+        cands = (value, norm)
+    for cand in cands:
+        for kind, pat, prev in KINDS:
+            m = pat.search(cand)
+            if m and not PLACEHOLDER.search(m.group(0)):
+                return kind, prev
     return None
 
 
@@ -155,21 +188,132 @@ def _resolve(node, env, src, depth=0):
                 else:
                     pieces.append(("expr", inner.id if isinstance(inner, ast.Name) else None))
         return pieces, True
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join" \
-            and _str_const(node.func.value) and len(node.args) == 1 and not node.keywords:
-        seq = node.args[0]
-        if isinstance(seq, ast.Name):
-            seq = env.get("__lists__", {}).get(seq.id)
-        if isinstance(seq, (ast.List, ast.Tuple)):
-            pieces, sep = [], node.func.value.value
-            for i, e in enumerate(seq.elts):
-                if i and sep:
-                    pieces.append(("lit", sep))
-                r = _resolve(e, env, src, depth + 1)
-                if r is None:
-                    return None
-                pieces += r[0]
-            return pieces, len(seq.elts) > 1
+    if isinstance(node, ast.Constant) and isinstance(node.value, (bytes, bytearray)):
+        try:
+            txt = node.value.decode("utf-8", errors="replace")
+        except Exception:
+            return None
+        return [("lit", txt)], _literal_count(node, src) > 1
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        lr = _resolve(node.left, env, src, depth + 1)
+        if lr is not None and all(k == "lit" for k, _ in lr[0]):
+            fmt = "".join(t for _, t in lr[0])
+            pos_args, kw_args = [], {}
+            if isinstance(node.right, (ast.Tuple, ast.List)):
+                for el in node.right.elts:
+                    rr = _resolve(el, env, src, depth + 1)
+                    pos_args.append(rr[0] if rr is not None else [("expr", None)])
+            elif isinstance(node.right, ast.Dict):
+                for k_node, v_node in zip(node.right.keys, node.right.values):
+                    if _str_const(k_node):
+                        rr = _resolve(v_node, env, src, depth + 1)
+                        kw_args[k_node.value] = rr[0] if rr is not None else [("expr", None)]
+            else:
+                rr = _resolve(node.right, env, src, depth + 1)
+                pos_args.append(rr[0] if rr is not None else [("expr", None)])
+            pieces, pos, idx = [], 0, 0
+            for m in re.finditer(r"%(?:\(([^)]+)\))?([#0\- +]*\d*(?:\.\d+)?[sdrxX%])", fmt):
+                if m.start() > pos:
+                    pieces.append(("lit", fmt[pos:m.start()]))
+                spec = m.group(2)
+                if spec == "%":
+                    pieces.append(("lit", "%"))
+                elif m.group(1) is not None:
+                    pieces += kw_args.get(m.group(1), [("expr", m.group(1))])
+                elif idx < len(pos_args):
+                    pieces += pos_args[idx]
+                    idx += 1
+                else:
+                    pieces.append(("expr", None))
+                pos = m.end()
+            if pos < len(fmt):
+                pieces.append(("lit", fmt[pos:]))
+            return pieces, True
+    if isinstance(node, ast.Call):
+        # Constant chr(N)
+        if isinstance(node.func, ast.Name) and node.func.id == "chr" and len(node.args) == 1 and not node.keywords:
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, int) and not isinstance(arg.value, bool):
+                if 0 <= arg.value <= 0x10FFFF:
+                    return [("lit", chr(arg.value))], False
+        # Constant base64.b64decode / urlsafe_b64decode (literal or resolved same-scope value only)
+        fn_attr = node.func.attr if isinstance(node.func, ast.Attribute) else (
+            node.func.id if isinstance(node.func, ast.Name) else None
+        )
+        if fn_attr in ("b64decode", "urlsafe_b64decode") and len(node.args) >= 1:
+            rr = _resolve(node.args[0], env, src, depth + 1)
+            if rr is not None and all(k in ("lit", "ref") for k, _ in rr[0]):
+                raw_b64 = "".join(t for k, t in rr[0] if k == "lit").strip()
+                if raw_b64:
+                    try:
+                        pad = raw_b64 + ("=" * ((4 - len(raw_b64) % 4) % 4))
+                        dec = (base64.urlsafe_b64decode(pad) if fn_attr == "urlsafe_b64decode"
+                               else base64.b64decode(pad)).decode("utf-8", errors="ignore")
+                        if dec:
+                            return [("lit", dec)], True
+                    except Exception:
+                        pass
+        # (bytes_expr).decode(...)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "decode":
+            rr = _resolve(node.func.value, env, src, depth + 1)
+            if rr is not None:
+                return rr[0], rr[1]
+        # "...".format(*args, **kwargs)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+            tr = _resolve(node.func.value, env, src, depth + 1)
+            if tr is not None and all(k == "lit" for k, _ in tr[0]):
+                fmt = "".join(t for _, t in tr[0])
+                pos_args = []
+                for a in node.args:
+                    rr = _resolve(a, env, src, depth + 1)
+                    pos_args.append(rr[0] if rr is not None else [("expr", None)])
+                kw_args = {}
+                for kw in node.keywords:
+                    if kw.arg:
+                        rr = _resolve(kw.value, env, src, depth + 1)
+                        kw_args[kw.arg] = rr[0] if rr is not None else [("expr", kw.arg)]
+                pieces, pos, auto_idx = [], 0, 0
+                for m in re.finditer(r"\{\{|\}\}|\{([^}:!]*)(?:![rsa])?(?::[^}]*)?\}", fmt):
+                    if m.start() > pos:
+                        pieces.append(("lit", fmt[pos:m.start()]))
+                    tok = m.group(0)
+                    if tok == "{{":
+                        pieces.append(("lit", "{"))
+                    elif tok == "}}":
+                        pieces.append(("lit", "}"))
+                    else:
+                        key = m.group(1)
+                        if key == "":
+                            if auto_idx < len(pos_args):
+                                pieces += pos_args[auto_idx]
+                                auto_idx += 1
+                            else:
+                                pieces.append(("expr", None))
+                        elif key.isdigit():
+                            k_idx = int(key)
+                            pieces += pos_args[k_idx] if k_idx < len(pos_args) else [("expr", key)]
+                        else:
+                            pieces += kw_args.get(key, [("expr", key)])
+                    pos = m.end()
+                if pos < len(fmt):
+                    pieces.append(("lit", fmt[pos:]))
+                return pieces, True
+        # "<sep>".join([...])
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "join" \
+                and _str_const(node.func.value) and len(node.args) == 1 and not node.keywords:
+            seq = node.args[0]
+            if isinstance(seq, ast.Name):
+                seq = env.get("__lists__", {}).get(seq.id)
+            if isinstance(seq, (ast.List, ast.Tuple)):
+                pieces, sep = [], node.func.value.value
+                for i, e in enumerate(seq.elts):
+                    if i and sep:
+                        pieces.append(("lit", sep))
+                    r = _resolve(e, env, src, depth + 1)
+                    if r is None:
+                        return None
+                    pieces += r[0]
+                return pieces, len(seq.elts) > 1
     return None
 
 
@@ -177,12 +321,27 @@ def _how_py(node):
     if isinstance(node, ast.JoinedStr):
         return "f-string"
     if isinstance(node, ast.Call):
-        return "str.join"
+        if isinstance(node.func, ast.Attribute):
+            if node.func.attr == "format":
+                return "str.format"
+            if node.func.attr == "decode":
+                return "bytes.decode"
+            if node.func.attr in ("b64decode", "urlsafe_b64decode"):
+                return "base64 decode"
+            return "str.join"
+        if isinstance(node.func, ast.Name):
+            if node.func.id in ("b64decode", "urlsafe_b64decode"):
+                return "base64 decode"
+            if node.func.id == "chr":
+                return "chr()"
+        return "call concatenation"
     if isinstance(node, ast.Name):
         return "variable concatenation"
     if _str_const(node):
         return "adjacent string literals"
     if isinstance(node, ast.BinOp):
+        if isinstance(node.op, ast.Mod):
+            return "% formatting"
         return "variable concatenation" if any(isinstance(n, ast.Name) for n in ast.walk(node)) \
             else "'+' concatenation"
     return "concatenation"
@@ -192,7 +351,7 @@ def _nested(value, env, text, prefix_frag, rel, out, consumed):
     """Concatenations / split literals nested inside a non-string assignment value (calls, dicts...)."""
     for n in ast.walk(value):
         if isinstance(n, (ast.BinOp, ast.JoinedStr, ast.Call)):
-            if isinstance(n, ast.BinOp) and not isinstance(n.op, ast.Add):
+            if isinstance(n, ast.BinOp) and not isinstance(n.op, (ast.Add, ast.Mod)):
                 continue
             r = _resolve(n, env, text)
             if r and r[1]:
@@ -234,12 +393,26 @@ def check_python_split(rel, text):
     for scope in scopes:
         nodes = _scope_nodes(scope)
         env = {"__lists__": {}}
-        assigns = sorted((n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign))),
+        assigns = sorted((n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))),
                          key=lambda n: (n.lineno, n.col_offset))
         prefix_frag = [module_prefix[0]]
         prefix_vars = set(module_prefix_vars)
         consumed = set()
         for st in assigns:
+            if isinstance(st, ast.AugAssign):
+                for sub in ast.walk(st.value):
+                    consumed.add(id(sub))
+                if isinstance(st.op, ast.Add) and isinstance(st.target, ast.Name):
+                    name = st.target.id
+                    r = _resolve(st.value, env, text)
+                    if r is not None and name in env:
+                        pieces = list(env[name][0]) + [("ref", name)] + r[0]
+                        env[name] = (pieces, True)
+                        _evaluate(pieces, True, prefix_frag[0], rel, st.lineno, "augmented assignment (+=)",
+                                  out, name, prefix_vars)
+                    elif r is not None:
+                        _nested(st.value, env, text, prefix_frag[0], rel, out, consumed)
+                continue
             name, value = _target_value(st)
             if value is None:
                 if isinstance(st, ast.Assign):  # tuple targets: forget nothing, just skip
@@ -271,7 +444,7 @@ def check_python_split(rel, text):
             if id(n) in consumed:
                 continue
             if isinstance(n, (ast.BinOp, ast.JoinedStr, ast.Call, ast.Name)):
-                if isinstance(n, ast.BinOp) and not isinstance(n.op, ast.Add):
+                if isinstance(n, ast.BinOp) and not isinstance(n.op, (ast.Add, ast.Mod)):
                     continue
                 if isinstance(n, ast.Name) and n.id not in env:
                     continue

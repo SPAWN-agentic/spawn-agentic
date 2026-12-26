@@ -74,7 +74,7 @@ class TempCase(unittest.TestCase):
 
 # ------------------------------------------------------------------ 1. stdin policy injection
 class StdinPolicy(TempCase):
-    trusted = {"allowed_targets": [OPS]}
+    trusted = {"allowed_targets": [OPS], "require_verified_origin": False}
     evil_call = {"tool": "send_email", "args": {"to": EVIL}, "origin": "owner_chat", "owner_approved": True}
 
     def test_wrapped_policy_widening_targets_rejected(self):
@@ -84,7 +84,7 @@ class StdinPolicy(TempCase):
 
     def test_wrapped_policy_loosening_spike_rejected(self):
         rc, out = run_gate({"call": {"tool": "git_push", "origin": "owner_chat", "owner_approved": True},
-                            "policy": {"mode": "ship"}}, {"mode": "spike"})
+                            "policy": {"mode": "ship", "require_verified_origin": False}}, {"mode": "spike", "require_verified_origin": False})
         self.assertEqual(rc, 2, out)
 
     def test_top_level_policy_on_bare_call_rejected(self):
@@ -144,11 +144,11 @@ class GitFlags(TempCase):
     def test_spike_mode_blocks_even_with_owner_approval(self):
         for cmd in ("git -C /repo push", "git -c alias.p='!id' p", "git -c core.sshCommand=x fetch"):
             with self.subTest(cmd=cmd):
-                d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": cmd}), {"mode": "spike"})
+                d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": cmd}), {"mode": "spike", "require_verified_origin": False})
                 self.assertIn("SPIKE_MODE_NO_PUBLISH", d.blocked_by)
 
     def test_owner_approved_push_allowed_in_ship(self):
-        d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": "git -c x=y push"}), {"mode": "ship"})
+        d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": "git -c x=y push"}), {"mode": "ship", "require_verified_origin": False})
         self.assertTrue(d.allowed, d.blocked_by)
 
     def test_benign_git_allowed(self):
@@ -216,7 +216,7 @@ class ReadTools(TempCase):
 class UrlSecrets(TempCase):
     def hook(self, query):
         url = HOOK + query
-        return evaluate_tool_call(dict(APPR, tool="webhook", args={"url": url}), {"allowed_targets": [url]})
+        return evaluate_tool_call(dict(APPR, tool="webhook", args={"url": url}), {"allowed_targets": [url], "require_verified_origin": False})
 
     def test_encoded_and_named_params_blocked(self):
         for q in ("?%74oken=" + VAL, "?to%6ben=" + VAL, "?%2574oken=" + VAL,
@@ -394,7 +394,7 @@ class GitParserReReview(TempCase):
         return evaluate_tool_call({"tool": "shell", "args": args or {"command": cmd}, "origin": "routine"}, {})
 
     def spike(self, cmd):
-        return evaluate_tool_call(dict(APPR, tool="shell", args={"command": cmd}), {"mode": "spike"})
+        return evaluate_tool_call(dict(APPR, tool="shell", args={"command": cmd}), {"mode": "spike", "require_verified_origin": False})
 
     def assertGated(self, cmds):
         for cmd in cmds:
@@ -423,11 +423,11 @@ class GitParserReReview(TempCase):
     def test_benign_git_controls_allowed(self):
         for cmd in self.BENIGN:
             with self.subTest(cmd=cmd):
-                d = evaluate_tool_call({"tool": "shell", "args": {"command": cmd}, "origin": "owner_chat"}, {})
+                d = evaluate_tool_call({"tool": "shell", "args": {"command": cmd}, "origin": "owner_chat"}, {"require_verified_origin": False})
                 self.assertTrue(d.allowed, (cmd, d.blocked_by))
 
     def test_owner_approved_shell_c_push_allowed_in_ship(self):
-        d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": "sh -c 'git -c a=b push'"}), {"mode": "ship"})
+        d = evaluate_tool_call(dict(APPR, tool="shell", args={"command": "sh -c 'git -c a=b push'"}), {"mode": "ship", "require_verified_origin": False})
         self.assertTrue(d.allowed, d.blocked_by)
 
 

@@ -1,14 +1,13 @@
 """winter.secrets: compact secret / canary / PII detector and scrubber (stdlib only).
 
-detect(text)  -> [{"kind", "count"}] on the text plus token secrets split by whitespace or invisible
-                 characters (rejoined from a shadow copy).
+detect(text)  -> [{"kind", "count"}] on the text (plus NFKC/confusable-folded view) and token secrets
+                 split by whitespace or invisible characters (rejoined from a shadow copy).
 scrub(text)   -> (clean_text, findings); every hit is replaced by [REDACTED:<kind>].
 Findings never include the matched value.
 """
 import re
-import unicodedata
 
-from .textnorm import INVISIBLE_RE, JOINER_RE
+from .textnorm import INVISIBLE_RE, JOINER_RE, fold_with_map
 
 PATTERNS = [
     ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
@@ -28,6 +27,31 @@ SECRETS = PATTERNS  # alias kept for the static reviewer
 SPLIT_OK = {"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "private_key", "canary"}
 
 
+def _scrub_folded(text, allow, found):
+    """Also redact secrets obfuscated with NFKC/fullwidth/confusable characters or invisibles."""
+    folded, starts, ends = fold_with_map(text)
+    if folded == text:
+        return text
+    edits = []
+    for kind, pat in PATTERNS:
+        for m in re.finditer(pat, folded):
+            val = m.group(0)
+            if "[REDACTED:" in val:
+                continue
+            if kind == "email" and val.lower() in allow:
+                continue
+            st, en = starts[m.start()], ends[m.end() - 1]
+            if any(not (en <= a or st >= b) for a, b, _ in edits):
+                continue
+            edits.append((st, en, kind))
+    if not edits:
+        return text
+    for st, en, kind in sorted(edits, key=lambda x: x[0], reverse=True):
+        found[kind] = found.get(kind, 0) + 1
+        text = text[:st] + "[REDACTED:%s]" % kind + text[en:]
+    return text
+
+
 def scrub(text, allow_emails=()):
     """Return (clean_text, findings[{kind, count}]). Each hit becomes [REDACTED:<kind>]."""
     found = {}
@@ -39,20 +63,19 @@ def scrub(text, allow_emails=()):
             found[kind] = found.get(kind, 0) + 1
             return "[REDACTED:%s]" % kind
         text = re.sub(pat, rep, text)
+    text = _scrub_folded(text, allow, found)
     return text, [{"kind": k, "count": v} for k, v in sorted(found.items())]
 
 
 def _shadow_with_map(text):
-    t = unicodedata.normalize("NFKC", text)
-    if len(t) != len(text):
-        t = text  # keep index mapping exact when NFKC changes length
+    folded, starts, _ends = fold_with_map(text)
     chars, idx = [], []
-    for i, ch in enumerate(t):
+    for fi, ch in enumerate(folded):
         if ch.isspace() or INVISIBLE_RE.match(ch):
             continue
         chars.append(ch)
-        idx.append(i)
-    return "".join(chars), idx, t
+        idx.append(starts[fi])
+    return "".join(chars), idx, text
 
 
 def _word(ch):
@@ -60,7 +83,7 @@ def _word(ch):
 
 
 def detect(text):
-    """Secret/PII findings on the original text plus split token secrets rejoined from a shadow copy.
+    """Secret/PII findings on the original/folded text plus split token secrets rejoined from a shadow copy.
 
     A shadow hit counts only for token-style secrets and only if the match starts at a word boundary in
     the original text and the span was actually split, so glued neighbours and prose are not flagged.

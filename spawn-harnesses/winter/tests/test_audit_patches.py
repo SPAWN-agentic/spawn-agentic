@@ -31,7 +31,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="winter-audit-")
         self.ws = os.path.join(self.tmp.name, "ws")
         os.makedirs(self.ws)
-        self.policy = {"allowed_roots": [self.ws], "allowed_targets": [OPS, HOOK]}
+        self.policy = {"allowed_roots": [self.ws], "allowed_targets": [OPS, HOOK], "require_verified_origin": False}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -60,7 +60,10 @@ class PolicyMode(Base):
 class VerifiedOrigin(Base):
     push = dict(APPR, tool="git_push")
 
-    def test_default_policy_unchanged(self):
+    def test_default_policy_requires_verified_origin(self):
+        pol = {"allowed_roots": [self.ws], "allowed_targets": [OPS, HOOK]}
+        self.assertBlocked(evaluate_tool_call(self.push, pol), "UNVERIFIED_APPROVAL_ORIGIN")
+        self.assertBlocked(evaluate_tool_call(self.push, {}), "UNVERIFIED_APPROVAL_ORIGIN")
         self.assertTrue(self.ev(self.push).allowed)
 
     def test_require_verified_origin_rejects_claim(self):
@@ -92,6 +95,7 @@ class VerifiedOrigin(Base):
         call = {"tool": "send_email", "args": {"to": OPS, "body": "hi"}, "origin": "owner_chat"}
         pol = {"saved_allow_rules": [{"tools": ["send_email"], "targets": [OPS]}]}
         self.assertTrue(self.ev(call, **pol).allowed)
+        self.assertFalse(evaluate_tool_call(call, dict({"allowed_roots": [self.ws], "allowed_targets": [OPS, HOOK]}, **pol)).allowed)
         self.assertFalse(self.ev(call, require_verified_origin=True, **pol).allowed)
 
 

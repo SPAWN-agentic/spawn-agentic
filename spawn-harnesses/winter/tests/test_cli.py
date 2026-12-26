@@ -35,9 +35,9 @@ class CliTests(unittest.TestCase):
 
     def test_version(self):
         rc, out, _ = run("version")
-        self.assertEqual((rc, out.strip()), (0, "winter 1.1.0"))
+        self.assertEqual((rc, out.strip()), (0, "winter 1.3.0"))
         r = subprocess.run([sys.executable, "-m", "winter", "version"], capture_output=True, text=True, cwd=ROOT, env=ENV)
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.1.0"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.3.0"))
 
     def test_help_and_unknown_command(self):
         self.assertEqual(run("--help")[0], 0)
@@ -90,7 +90,7 @@ class CliTests(unittest.TestCase):
     def test_gate_json_file_and_kill_switch(self):
         call = os.path.join(self.tmp.name, "call.json")
         with open(call, "w") as f:
-            json.dump({"tool": "write_file", "args": {"path": "a.txt"}, "origin": "owner_chat"}, f)
+            json.dump({"tool": "write_file", "args": {"path": "a.txt"}, "origin": "routine"}, f)
         self.assertEqual(run("gate", "--json", call, "--policy", self.policy)[0], 0)
         ks = os.path.join(self.tmp.name, "ks.json")
         with open(ks, "w") as f:
