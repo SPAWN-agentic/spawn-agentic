@@ -360,9 +360,9 @@ class KillSwitchCrossProcess(Base):
 
 class Version(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(__version__, "1.3.2")
+        self.assertEqual(__version__, "1.3.3")
         r = subprocess.run([sys.executable, BIN, "version"], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stdout.strip(), "winter 1.3.2")
+        self.assertEqual(r.stdout.strip(), "winter 1.3.3")
 
 
 if __name__ == "__main__":

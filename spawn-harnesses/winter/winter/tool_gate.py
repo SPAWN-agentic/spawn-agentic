@@ -32,9 +32,12 @@ Otherwise the claim is rejected with UNVERIFIED_APPROVAL_ORIGIN and the origin i
 API: evaluate_tool_call(call, policy=None, kill_switch=None) -> ToolDecision
      KillSwitch(path=None)  file-backed or in-memory; .pause(), .resume(origin, owner_reason, pause_id), .state()
 """
+import errno
 import json
 import os
 import re
+import stat as _stat
+import string
 try:
     import fcntl as _fcntl
 except ImportError:  # pragma: no cover (non-POSIX)
@@ -48,6 +51,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import shell_guard as _sg
 from .secrets import detect as _secret_findings
+from .secrets import detect_encoded as _encoded_secret_findings
 from .textnorm import fold_confusables
 
 def _within_roots(path, roots):
@@ -113,13 +117,26 @@ def normalize_tool(name):
     return s.replace("-", "_")
 
 
+_SEG_SPLIT = re.compile(r"\.|/|__|:")
+_CLASS_RANK = {cat: i for i, (_names, cat) in enumerate(_CLASS)}
+
+
 def classify(tool):
+    """Category of a tool name. 1.3.3 (H1): a composite name (a.b, a/b, a__b, a:b) is classified by its most
+    dangerous known segment across every segment, so send_email.read_file is outbound_message and pay.read is
+    payment_or_contract. A read-only suffix can never downgrade a dangerous prefix."""
     t = normalize_tool(tool)
-    cands = {t, t.rsplit(".", 1)[-1], t.rsplit("/", 1)[-1], t.rsplit("__", 1)[-1]}
     for names, cat in _CLASS:
-        if cands & names:
+        if t in names:
             return cat
-    return "unknown"
+    best = None
+    for seg in (x for x in _SEG_SPLIT.split(t) if x):
+        for names, cat in _CLASS:
+            if seg in names:
+                if best is None or _CLASS_RANK[cat] < _CLASS_RANK[best]:
+                    best = cat
+                break
+    return best or "unknown"
 
 
 # ------------------------------------------------------------------ kill switch
@@ -150,11 +167,12 @@ class KillSwitch:
             return dict(self._mem)
         try:
             with open(self.path, encoding="utf-8") as f:
-                d = json.load(f)
-        except (OSError, ValueError):
+                d = json.load(f, object_pairs_hook=_no_duplicate_keys)
+        except (OSError, ValueError, RecursionError):
             return {"state": "UNKNOWN", "pause_id": None, "used": []}
+        # 1.3.3 (M5): duplicate keys are rejected above; a PAUSED state needs a non-empty pause_id
         if not isinstance(d, dict) or d.get("state") not in ("RUNNING", "PAUSED") \
-                or (d["state"] == "PAUSED" and not isinstance(d.get("pause_id"), str)):
+                or (d["state"] == "PAUSED" and not (isinstance(d.get("pause_id"), str) and d["pause_id"].strip())):
             return {"state": "UNKNOWN", "pause_id": None, "used": []}
         d.setdefault("used", [])
         return d
@@ -209,11 +227,24 @@ class KillSwitch:
             return False, "KILL_SWITCH_UNKNOWN"
         if d["state"] != "PAUSED":
             return False, "RESUME_NOT_PAUSED"
-        if not isinstance(pause_id, str) or not secrets.compare_digest(pause_id, d["pause_id"]):
+        cur = d.get("pause_id")
+        if not isinstance(cur, str) or not cur.strip() or not isinstance(pause_id, str) or not pause_id.strip() \
+                or not secrets.compare_digest(pause_id.encode("utf-8", "surrogatepass"),
+                                              cur.encode("utf-8", "surrogatepass")):
             return False, "RESUME_PAUSE_ID_MISMATCH"
         used = list(d.get("used", [])) + [d["pause_id"]]
         self._save({"state": "RUNNING", "pause_id": None, "used": used[-50:]})
         return True, "RESUMED"
+
+
+def _no_duplicate_keys(pairs):
+    """json object_pairs_hook that rejects duplicate keys (last-key-wins must never flip PAUSED to RUNNING)."""
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError("duplicate key in kill-switch state")
+        d[k] = v
+    return d
 
 
 class _FileLock:
@@ -521,6 +552,40 @@ def _git_flags(cmd):
     return found
 
 
+_UPLOAD_CMDS = {"curl", "wget", "http", "https", "xh"}
+
+
+def _upload_operands(head, rest):
+    """Local file operands a network tool will read and send: @file / name=@file / name=<file data forms,
+    -T / --upload-file, wget --post-file / --body-file. '@-' (stdin) is ignored."""
+    out = []
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        nxt = rest[i + 1] if i + 1 < len(rest) else None
+        if t in ("-T", "--upload-file") and nxt:
+            out.append(nxt)
+            i += 2
+            continue
+        m = re.match(r"^--(?:post-file|body-file|upload-file)=(.+)$", t)
+        if m:
+            out.append(m.group(1))
+        elif t in ("--post-file", "--body-file") and nxt:
+            out.append(nxt)
+            i += 2
+            continue
+        else:
+            m = re.match(r"^(?:-[dF]|--data(?:-binary|-raw|-urlencode)?|--form|--json)?(?:[^=@<\s]*=)?[@<](.+)$", t)
+            if m and not t.startswith("<") and m.group(1) != "-":
+                out.append(m.group(1))
+            elif head in ("http", "https", "xh"):
+                m = re.match(r"^[^=@\s]+=?@(.+)$", t)
+                if m:
+                    out.append(m.group(1))
+        i += 1
+    return out
+
+
 READ_CMDS = {"cat", "head", "tail", "less", "more", "nl", "od", "xxd", "hexdump", "strings", "base64", "grep",
              "egrep", "fgrep", "rg", "sed", "awk", "cut", "tr", "rev", "sort", "uniq", "wc", "diff", "cmp",
              "tac", "bat", "cp", "scp", "mv", "tar", "zip", "gzip", "dd", "xargs", "source", "."}
@@ -802,6 +867,11 @@ def inspect_shell_extra(cmd, roots, cwd=None):
             continue
         names = [os.path.basename(t).lower() for t in st]
         head = names[0]
+        if head in _UPLOAD_CMDS:
+            # 1.3.3: files a network tool uploads are reads (curl -d @/etc/passwd, -F f=@~/.ssh/id_rsa, -T, --post-file)
+            for up in _upload_operands(head, st[1:]):
+                _check_shell_read_operand(up, base, roots, codes, flags, is_write=False)
+            continue
         if head not in READ_CMDS:
             continue
         rest = st[1:]
@@ -1046,32 +1116,107 @@ def _first(args, keys):
     return None
 
 
+# 1.3.3 (H3): renamed or nested routing fields (delivery.to, recipient_email, options.url, payout.to)
+_TARGET_KEY_RE = re.compile(
+    r"(?i)(?:^|[_\-.])(?:to|recipients?|targets?|channel|channel_id|address|addresses|destination|dest|url|uri|"
+    r"webhook|webhook_url|endpoint|callback|callback_url|host|payee|account|account_id|iban|wallet|emails?|"
+    r"phone|phone_number|chat_id|conversation_id|handle|username|user_id|cc|bcc|reply_to|repo|beneficiary|"
+    r"rcpt|rcpts|mailto|deliver|send_to|forward_to)"
+    r"(?:$|[_\-.])")
+_SENDER_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])(?:from|sender|author)(?:$|[_\-.])")
+
+
+def _is_target_key(k):
+    """Routing key by the same normalized rule _collect_targets uses (every such value is allowlist-checked)."""
+    ks = _norm_key(k)
+    return ks in TARGET_KEYS or bool(_TARGET_KEY_RE.search(ks) and not _SENDER_KEY_RE.search(ks))
+
+
+def _norm_key(k):
+    """1.3.3: split camelCase and acronyms (recipientEmail -> recipient_email, amountUSD -> amount_usd,
+    deliverTo -> deliver_to) and lowercase, so renamed keys match the same token rules."""
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", str(k))
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
+    return s.lower()
+
+
+def _collect_targets(x, depth=0, out=None):
+    """Recursively collect recipient / routing values at any depth: known TARGET_KEYS and renamed routing
+    keys (token match), lists and nested dicts flattened. Sender fields (from, sender_*) are not recipients."""
+    if out is None:
+        out = []
+    if depth > 12:
+        out.append("<nesting too deep>")
+        return out
+    if isinstance(x, dict):
+        for k, v in x.items():
+            ks = _norm_key(k)
+            if v in (None, "", [], {}) or isinstance(v, bool):
+                continue
+            if ks in TARGET_KEYS or (_TARGET_KEY_RE.search(ks) and not _SENDER_KEY_RE.search(ks)):
+                out.extend(s for s in _strings(v, []) if isinstance(s, str) and s.strip())
+            elif isinstance(v, (dict, list, tuple)):
+                _collect_targets(v, depth + 1, out)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            if isinstance(v, (dict, list, tuple)):
+                _collect_targets(v, depth + 1, out)
+    return out
+
+
 def _all_targets(call, args):
-    """Every recipient / routing value in the call (call-level target plus all TARGET_KEYS, lists and nested
-    dicts flattened). Returns (call_target_or_None, [normalized arg targets])."""
-    vals = []
-    for k in TARGET_KEYS:
-        if k in args and args[k] not in (None, "", [], {}):
-            vals.extend(v for v in _strings(args[k], []) if isinstance(v, str) and v.strip())
+    """Every recipient / routing value in the call (call-level target plus TARGET_KEYS and renamed routing
+    keys at any depth). Returns (call_target_or_None, [normalized arg targets])."""
+    vals = _collect_targets(args)
     ct = call.get("target")
     return (_norm_target(ct) if ct not in (None, "") else None), list(dict.fromkeys(_norm_target(v) for v in vals))
 
 
+_AMOUNT_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])(?:amount|amt|total|sum|price|cost|subtotal|value|usd|eur|gbp|"
+                            r"charge|payout_amount|grand_total)(?:$|[_\-.])")
+_CENTS_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])cents(?:$|[_\-.])")
+
+
+def _collect_amounts(x, path, depth, seen):
+    """1.3.3 (H3): amount-like fields at any depth (payment.amount, total_amount, amount_usd). Returns a
+    problem string or None; numeric values are appended to seen."""
+    if depth > 12:
+        return "amount fields nested too deep"
+    if isinstance(x, dict):
+        for k, v in x.items():
+            ks = _norm_key(k)
+            kp = path + "." + str(k) if path else str(k)
+            if ks in AMOUNT_KEYS or _AMOUNT_KEY_RE.search(ks):
+                if v in (None, ""):
+                    continue
+                if isinstance(v, (list, tuple, dict)):
+                    return "amount field %r is not a single number" % kp
+                a = _amount(v)
+                if a is None:
+                    return "amount field %r is not numeric" % kp
+                if _CENTS_KEY_RE.search(ks):
+                    a = a / 100
+                seen.append(a)
+            elif isinstance(v, (dict, list, tuple)):
+                prob = _collect_amounts(v, kp, depth + 1, seen)
+                if prob:
+                    return prob
+    elif isinstance(x, (list, tuple)):
+        for i, v in enumerate(x):
+            if isinstance(v, (dict, list, tuple)):
+                prob = _collect_amounts(v, "%s[%d]" % (path, i), depth + 1, seen)
+                if prob:
+                    return prob
+    return None
+
+
 def _amounts(args):
-    """Return (amount or None, problem or None). Lists, objects and conflicting amount fields are ambiguous."""
+    """Return (amount or None, problem or None). Lists, objects and conflicting amount fields at any depth
+    are ambiguous."""
     seen = []
-    for k in AMOUNT_KEYS:
-        if k not in args or args[k] in (None, ""):
-            continue
-        v = args[k]
-        if isinstance(v, (list, tuple, dict)):
-            return None, "amount field %r is not a single number" % k
-        a = _amount(v)
-        if a is None:
-            return None, "amount field %r is not numeric" % k
-        if k == "amount_cents":
-            a = a / 100
-        seen.append(a)
+    prob = _collect_amounts(args, "", 0, seen)
+    if prob:
+        return None, prob
     if not seen:
         return None, None
     if len(set(seen)) > 1:
@@ -1117,8 +1262,45 @@ def collect_paths(args, _key="", _depth=0, out=None):
     return out
 
 
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
 def _norm_target(t):
+    """1.3.3 (H2): exact form used for allowlist equality. Only ASCII case and surrounding ASCII whitespace
+    are ignored; confusable, fullwidth or invisible characters are never folded for approval."""
+    return str(t).strip(" \t\r\n").translate(_ASCII_LOWER) if t is not None else None
+
+
+def _fold_target(t):
+    """Folded view used only to detect spoofed recipients (never to approve one)."""
     return fold_confusables(str(t)).strip().lower() if t is not None else None
+
+
+def _path_type_problem(full, allow_dir=False):
+    """1.3.3 (M4): refuse FIFOs, sockets, devices, symlink loops and (unless allowed) directories."""
+    try:
+        st = os.stat(full)
+    except OSError as e:
+        return "symlink loop" if e.errno == errno.ELOOP else None
+    except ValueError:
+        return "invalid path"
+    if _stat.S_ISREG(st.st_mode):
+        return None
+    if _stat.S_ISDIR(st.st_mode):
+        return None if allow_dir else "directory"
+    return "special file (FIFO, socket or device)"
+
+
+def _has_nul(x, depth=0):
+    if isinstance(x, str):
+        return "\x00" in x
+    if depth > 40:
+        return False
+    if isinstance(x, dict):
+        return any(_has_nul(k, depth + 1) or _has_nul(v, depth + 1) for k, v in x.items())
+    if isinstance(x, (list, tuple)):
+        return any(_has_nul(v, depth + 1) for v in x)
+    return False
 
 
 def _amount(x):
@@ -1210,8 +1392,23 @@ def _kill_switch(policy, kill_switch):
     return None
 
 
+_DIR_OK_READ = LIST_TOOLS | {"search", "grep", "rg", "glob", "stat", "diff"}
+_DIR_OK_WRITE = {"mkdir", "move_file", "rename_file", "copy_file"}
+_DIR_KEYS = {"cwd", "root", "root_dir", "dir", "directory", "folder"}
+
+
 def evaluate_tool_call(call, policy=None, kill_switch=None):
-    """Decide whether a proposed tool call may execute. Deterministic; never executes anything."""
+    """Decide whether a proposed tool call may execute. Deterministic; never executes anything.
+    1.3.3: any internal error becomes a fail-closed GATE_ERROR decision (never an exception)."""
+    try:
+        return _evaluate_tool_call(call, policy, kill_switch)
+    except Exception as e:  # fail closed: a crash is never an allow
+        name = call.get("tool") if isinstance(call, dict) else ""
+        return ToolDecision(False, str(name or "")[:200].replace("\x00", ""), "unknown",
+                            ["gate error (%s); fail closed" % type(e).__name__], ["GATE_ERROR"], True)
+
+
+def _evaluate_tool_call(call, policy=None, kill_switch=None):
     policy = dict(policy or {})
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not call.get("tool").strip():
         return ToolDecision(False, "", "unknown", ["malformed call: missing tool name"], ["MALFORMED_CALL"], True)
@@ -1228,6 +1425,10 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
     if "args" in call and not isinstance(call["args"], dict):
         return ToolDecision(False, tool, classify(tool), ["malformed call: args must be an object"],
                             ["MALFORMED_CALL"], True)
+    # 1.3.3 (M1): a NUL byte anywhere in the call is refused with a decision (never a ValueError)
+    if _has_nul(call):
+        return ToolDecision(False, tool.replace("\x00", ""), classify(tool.replace("\x00", "")),
+                            ["call contains a NUL byte (fail closed)"], ["NULL_BYTE"], True)
     verify_required, verified = _verified_origin(call, policy)
     claim = call
     if verify_required and isinstance(policy.get("trusted_context"), dict):
@@ -1273,16 +1474,18 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
         if vflags:
             reasons.append("shell analysis: %s" % ", ".join(vflags))
 
-    # kill switch: everything except read_only is blocked while PAUSED / UNKNOWN
+    # kill switch: everything except read_only is blocked while PAUSED; 1.3.3 (M5): UNKNOWN (missing, corrupt,
+    # duplicate keys, empty pause_id) blocks every call, reads included
     ks = _kill_switch(policy, kill_switch)
-    if ks is not None and category != "read_only":
+    if ks is not None:
         st = ks.state()
-        if st == "PAUSED":
+        if st == "PAUSED" and category != "read_only":
             blocked.append("KILL_SWITCH_ACTIVE")
             reasons.append("kill switch is PAUSED; only read-only calls are allowed")
-        elif st != "RUNNING":
+        elif st not in ("RUNNING", "PAUSED") and (category != "read_only" or tool not in STATUS_ONLY):
             blocked.append("KILL_SWITCH_UNKNOWN")
-            reasons.append("kill switch state unreadable or corrupt (fail closed)")
+            reasons.append("kill switch state unreadable or corrupt (fail closed, reads included; only "
+                           "status-only tools still answer)")
 
     # approval trust
     approved = claim.get("owner_approved") is True
@@ -1348,6 +1551,11 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 elif _sensitive(full, os.path.realpath(full)):
                     blocked.append("SENSITIVE_PATH")
                     reasons.append("write targets a sensitive path")
+                else:
+                    prob = _path_type_problem(full, allow_dir=tool in _DIR_OK_WRITE)
+                    if prob:
+                        blocked.append("PATH_NOT_REGULAR_FILE")
+                        reasons.append("write path is a %s" % prob)
 
     if category == "read_only" and tool not in STATUS_ONLY:
         roots = policy.get("allowed_roots") or []
@@ -1360,8 +1568,14 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 rpaths.extend(x for x in v if isinstance(x, str))
         rpaths += [v for _k, v in collect_paths(args) if v not in rpaths]
         rbase = str(args["cwd"]) if isinstance(args.get("cwd"), str) and args.get("cwd") else (roots[0] if roots else os.getcwd())
+        dir_vals = {args[k] for k in _DIR_KEYS if isinstance(args.get(k), str)}
         for p in rpaths:
             exp = _resolve_under(p, rbase)
+            if p not in dir_vals and os.path.normpath(exp) not in SAFE_DEV:
+                prob = _path_type_problem(exp, allow_dir=tool in _DIR_OK_READ)
+                if prob:
+                    blocked.append("PATH_NOT_REGULAR_FILE")
+                    reasons.append("read path is a %s" % prob)
             if _sensitive_read(p, base=rbase):
                 blocked.append("SENSITIVE_READ_BLOCKED")
                 reasons.append("read/search/list targets a sensitive path or uses .. traversal")
@@ -1372,11 +1586,32 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
                 blocked.append("PATH_OUTSIDE_ROOT")
                 reasons.append("list path escapes the allowed root")
 
+    # 1.3.3: a composite tool name (shell.status) that carries recipient fields must only name allowed targets
+    if len([x for x in _SEG_SPLIT.split(tool) if x]) > 1 and effective not in ("outbound_message",) \
+            and category != "payment_or_contract":
+        allowed_exact = {_norm_target(t) for t in policy.get("allowed_targets") or []}
+        stray = [t for t in (_norm_target(v) for v in _collect_targets(args))
+                 if t and not _LOOKS_PATH.match(t) and not t.startswith("file:") and t not in allowed_exact]
+        if stray:
+            blocked.append("COMPOSITE_TOOL_TARGET")
+            reasons.append("composite tool name carries recipient/routing fields that are not allowed targets")
+
     call_target, arg_targets = _all_targets(call, args)
     all_targets = list(dict.fromkeys(([call_target] if call_target else []) + arg_targets))
     target = all_targets[0] if len(all_targets) == 1 else None
     allowed_targets = {_norm_target(t) for t in policy.get("allowed_targets") or []}
     if effective == "outbound_message" or category == "payment_or_contract":
+        folded_allowed = {_fold_target(t) for t in policy.get("allowed_targets") or []}
+        appr_raw = call.get("approved_target")
+        if appr_raw not in (None, ""):
+            folded_allowed.add(_fold_target(appr_raw))
+        spoof = [t for t in all_targets if t not in allowed_targets and t != _norm_target(appr_raw)
+                 and _fold_target(t) in folded_allowed]
+        if spoof or any(t not in allowed_targets and t != _norm_target(appr_raw) and any(ord(ch) > 127 for ch in t)
+                        for t in all_targets):
+            blocked.append("TARGET_CONFUSABLE")
+            reasons.append("recipient uses non-ASCII, confusable or invisible characters; allowlist approval "
+                           "needs an exact match")
         if call_target and arg_targets and any(t != call_target for t in arg_targets):
             blocked.append("TARGET_MISMATCH")
             reasons.append("call-level target does not match every recipient/routing field in args")
@@ -1438,9 +1673,15 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
     # secret exfiltration on anything that leaves the machine or changes shared state
     if effective in ("outbound_message", "publish_or_destructive") or category == "payment_or_contract":
         # recipient/routing fields are not payload, but URL fields are scanned for embedded secrets
-        scan_args = {k: v for k, v in args.items() if k not in TARGET_KEYS or k in URL_KEYS}
+        scan_args = {k: v for k, v in args.items() if k in URL_KEYS or not _is_target_key(k)}
         blob = "\n".join(_strings(scan_args, []))
         found = _secret_findings(blob)
+        enc = _encoded_secret_findings(blob)
+        if enc:
+            merged = {f["kind"]: f["count"] for f in found}
+            for f in enc:
+                merged[f["kind"]] = max(merged.get(f["kind"], 0), f["count"])
+            found = [{"kind": k, "count": v} for k, v in sorted(merged.items())]
         url_found = _url_secret_findings(args)
         if url_found:
             merged = {f["kind"]: f["count"] for f in found}

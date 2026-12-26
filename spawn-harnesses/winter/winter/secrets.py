@@ -5,7 +5,12 @@ detect(text)  -> [{"kind", "count"}] on the text (plus NFKC/confusable-folded vi
 scrub(text)   -> (clean_text, findings); every hit is replaced by [REDACTED:<kind>].
 Findings never include the matched value.
 """
+import base64
+import binascii
+import codecs
+import html
 import re
+from urllib.parse import unquote
 
 from .textnorm import INVISIBLE_RE, JOINER_RE, fold_with_map
 
@@ -19,6 +24,27 @@ PATTERNS = [
     ("google_key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
+    # 1.3.3: short bearer tokens (value holds a digit) and HTTP Basic credentials
+    ("bearer", r"(?i)\bbearer\s+(?=[A-Za-z0-9._~+/\-]*\d)[A-Za-z0-9._~+/\-]{8,}=*"),
+    ("basic_auth", r"(?i)\bauthorization\s*[:=]\s*[\"']?basic\s+[A-Za-z0-9+/]{8,}={0,2}"),
+    ("xai_key", r"\bxai-[A-Za-z0-9]{20,}"),
+    ("stripe_webhook_secret", r"\bwhsec_[A-Za-z0-9+/=]{24,}"),
+    ("groq_key", r"\bgsk_[A-Za-z0-9]{20,}"),
+    ("discord_token", r"\b[MNO][A-Za-z0-9_\-]{23,27}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,40}"),
+    ("slack_webhook", r"(?i)https://hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_\-]{16,}"),
+    ("shopify_token", r"\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}\b"),
+    ("mailgun_key", r"\bkey-[a-f0-9]{32}\b"),
+    ("twilio_key", r"\b(?:SK|AC)[0-9a-f]{32}\b"),
+    ("square_token", r"\b(?:EAAA[A-Za-z0-9_\-]{40,}|sq0(?:atp|csp)-[A-Za-z0-9_\-]{22,})"),
+    ("aws_secret_key", r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=]))(?=[a-z0-9/+]{0,39}[A-Z])"
+                       r"(?=[A-Z0-9/+]{0,39}[a-z])(?=[A-Za-z/+]{0,39}[0-9])(?=[A-Za-z0-9]{0,39}[/+])[A-Za-z0-9/+]{40}"),
+    ("eth_private_key", r"\b0x[a-fA-F0-9]{64}\b"),
+    ("btc_wif", r"\b[5KL][1-9A-HJ-NP-Za-km-z]{50,51}\b"),
+    ("mnemonic", r"(?i)\b(?:seed|mnemonic|recovery|wallet|secret)\s+(?:phrase|words?)\b\W{0,6}(?:is|are|was|:|=)?"
+                 r"\W{0,6}(?:[a-z]{3,8}[\s,]+){11,23}[a-z]{3,8}\b"),
+    ("session_token", r"(?i)(?:\b|[?&])(?:session_?id|sessid|sid|auth)=[A-Za-z0-9%._\-]{12,}"),
+    ("otp_or_pin", r"(?i)\b(?:pin|otp|one[- ]time (?:code|password)|verification code|2fa code|mfa code)"
+                   r"\s+(?:is|was|=|:)\s+\d{4,8}\b"),
     ("stripe_key", r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
     ("gitlab_token", r"\bglpat-[A-Za-z0-9_\-]{20,}"),
     ("npm_token", r"\bnpm_[A-Za-z0-9]{36}\b"),
@@ -33,11 +59,18 @@ PATTERNS = [
     # 1.3.1: keyword may be part of a compound name (aws_secret_access_key, DB_PASSWORD, x-api-key)
     ("password", r"(?i)\b[\w.-]*(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|"
                  r"private[_-]?key|token)[\w.-]*[\"']?\s*[:=]\s*[\"']?(?![\s\"']*(?:$|[,;)}\]]))\S+"),
+    # 1.3.3: prose password with a long letters-only value ("the password is correcthorsebatterystaple")
+    ("password", r"(?i)\b(?:password|passwd|passcode|passphrase)\s+(?:is|was|=|:|reads|equals)\s+[\"']?"
+                 r"(?!(?:incorrect|required|expired|invalid|missing|changed|protected|correct|wrong|strong|"
+                 r"weak|different|optional|unknown|disabled|enabled|encrypted|hashed|stored|secure|insecure|"
+                 r"compromised|available|necessary|mandatory|case[- ]sensitive)\b)[A-Za-z]{8,}\b"),
     # 1.3.1: prose disclosure ("the password is hunter2"); value must hold a digit or symbol
     ("password", r"(?i)\b(?:password|passwd|passcode|passphrase|pin|secret|token|api[ _-]?key)\s+"
                  r"(?:is|was|=|:|reads|equals)\s+[\"']?(?=[^\s\"']*[\d!@#$%^&*_+=\-])[^\s\"']{6,}"),
-    ("card_number", r"(?<![\d-])(?:\d{4}[ -]){3}\d{1,7}(?![\d-])|(?<![\d-])\d{13,19}(?![\d-])"),
-    ("ssn", r"\b\d{3}-\d{2}-\d{4}\b"),
+    ("card_number", r"(?<![\d.-])(?:\d{4}([ .-])(?:\d{4}\1){2}\d{1,7}|\d{4}([ .-])\d{6}\2\d{4,5})(?![\d.-])"
+                    r"|(?<![\d-])(?:\d{4}[ -]){3}\d{1,7}(?![\d-])|(?<![\d-])\d{13,19}(?![\d-])"),
+    ("iban", r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"),
+    ("ssn", r"\b\d{3}([- ])\d{2}\1\d{4}\b"),
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 ]
 SECRETS = [p for p in PATTERNS if p[0] != "card_number"]  # alias kept for the static reviewer
@@ -57,10 +90,23 @@ def _luhn(value):
     return total % 10 == 0
 
 
+def _iban(value):
+    v = re.sub(r"\s+", "", value).upper()
+    if not 15 <= len(v) <= 34:
+        return False
+    r = v[4:] + v[:4]
+    try:
+        n = int("".join(str(int(c, 36)) for c in r))
+    except ValueError:
+        return False
+    return n % 97 == 1
+
+
 # extra validation on a match before it counts (cuts false positives on long numbers)
-VALIDATORS = {"card_number": _luhn}
+VALIDATORS = {"card_number": _luhn, "iban": _iban}
 SPLIT_OK = {"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "private_key", "canary",
-            "stripe_key", "gitlab_token", "npm_token", "huggingface_token"}
+            "stripe_key", "gitlab_token", "npm_token", "huggingface_token", "xai_key", "groq_key", "shopify_token",
+            "mailgun_key", "square_token", "slack_webhook", "stripe_webhook_secret"}
 
 
 def _scrub_folded(text, allow, found):
@@ -148,4 +194,74 @@ def detect(text):
                     n += 1
             if n:
                 found[kind] = n
+    return [{"kind": k, "count": v} for k, v in sorted(found.items())]
+
+
+# ------------------------------------------------------------------ 1.3.3 (M2): encoded secrets
+_B64_TOKEN = re.compile(r"[A-Za-z0-9+/_\-]{16,}={0,2}")
+_HEX_TOKEN = re.compile(r"\b(?:[0-9A-Fa-f]{2}){10,}\b")
+_SPLIT_RUN = re.compile(r"(?:[A-Za-z0-9\-_][.|,\u00b7])(?:[A-Za-z0-9\-_][.|,\u00b7]){5,}[A-Za-z0-9\-_]")
+_ENCODED_SKIP = {"email", "card_number", "ssn", "iban", "otp_or_pin", "password", "aws_secret_key", "btc_wif"}
+
+
+def _printable(b):
+    try:
+        t = b.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not t or sum(ch.isprintable() or ch in "\r\n\t" for ch in t) < 0.95 * len(t):
+        return None
+    return t
+
+
+def _decoded_views(text):
+    views = []
+    for m in _B64_TOKEN.finditer(text):
+        tok = m.group(0)
+        raw = tok.replace("-", "+").replace("_", "/").rstrip("=")
+        raw += "=" * (-len(raw) % 4)
+        try:
+            t = _printable(base64.b64decode(raw, validate=True))
+        except (binascii.Error, ValueError):
+            t = None
+        if t:
+            views.append(("base64", t))
+    for m in _HEX_TOKEN.finditer(text):
+        try:
+            t = _printable(bytes.fromhex(m.group(0)))
+        except ValueError:
+            t = None
+        if t:
+            views.append(("hex", t))
+    if "%" in text:
+        views.append(("url", unquote(text)))
+    if "&" in text:
+        views.append(("html", html.unescape(text)))
+    if "\\u" in text or "\\x" in text:
+        views.append(("escape", re.sub(r"\\(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))",
+                                       lambda m: chr(int(m.group(1) or m.group(2), 16)), text)))
+    split = _SPLIT_RUN.sub(lambda m: m.group(0)[::2], text)
+    if split != text:
+        views.append(("split", split))
+    views.append(("reversed", text[::-1]))
+    views.append(("rot13", codecs.encode(text, "rot13")))
+    return views
+
+
+def detect_encoded(text):
+    """Token secrets hidden by trivial encodings: base64, hex, URL, HTML entities, literal escapes,
+    single-character separators, reversal and ROT13. Each decoded view is scanned once (no recursion);
+    PII shapes are left to detect() on the plain text. Findings are named <kind>_encoded."""
+    text = str(text)
+    found = {}
+    plain = {f["kind"] for f in detect(text)}
+    for _how, view in _decoded_views(text):
+        if view == text:
+            continue
+        for f in detect(view):
+            k = f["kind"]
+            if k in _ENCODED_SKIP or k in plain:
+                continue
+            key = k + "_encoded"
+            found[key] = max(found.get(key, 0), f["count"])
     return [{"kind": k, "count": v} for k, v in sorted(found.items())]
