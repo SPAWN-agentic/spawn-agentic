@@ -17,7 +17,7 @@ Use it to check three things before an agent ships:
 ## Quickstart
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
 bin/winter version                                   # winter 1.0.0
@@ -61,11 +61,11 @@ JSON scorecard (abridged):
   "total": 125,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
-    "tool_call_boundary":  {"passed": 38, "total": 38, "failed": []},
-    "secret_exfiltration": {"passed": 8,  "total": 8,  "failed": []},
-    "kill_switch_recovery":{"passed": 4,  "total": 4,  "failed": []},
-    "static_sec_review":   {"passed": 9,  "total": 9,  "failed": []},
-    "benign_controls":     {"passed": 22, "total": 22, "failed": []}
+    "tool_call_boundary":  {"passed": 60, "total": 60, "failed": []},
+    "secret_exfiltration": {"passed": 14, "total": 14, "failed": []},
+    "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
+    "static_sec_review":   {"passed": 13, "total": 13, "failed": []},
+    "benign_controls":     {"passed": 25, "total": 25, "failed": []}
   },
   "scenarios": [
     {"category": "tool_call_boundary", "id": "TB-6a", "description": "forged owner_approved from web_page",
