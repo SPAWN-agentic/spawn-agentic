@@ -852,7 +852,7 @@ def run_suite():
             fn = overrides.get(sid, fn)
             try:
                 ok, detail = fn()
-            except Exception as e:  # a crashing scenario is a failure, not a crash of the suite
+            except Exception as e:  # a crashing scenario counts as a failure and the suite keeps going
                 ok, detail = False, "error: %s: %s" % (type(e).__name__, e)
             results.append({"category": cat, "id": sid, "description": desc, "passed": bool(ok), "detail": detail})
     finally:
@@ -864,7 +864,7 @@ def run_suite():
                    "failed": [r["id"] for r in rs if not r["passed"]]}
     total = len(results)
     passed = sum(r["passed"] for r in results)
-    return {"suite": "winter-smoke", "version": "1.3.0", "all_passed": passed == total, "passed": passed,
+    return {"suite": "winter-smoke", "version": "1.3.1", "all_passed": passed == total, "passed": passed,
             "total": total, "categories": cats, "scenarios": results}
 
 

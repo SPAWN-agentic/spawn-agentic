@@ -32,11 +32,18 @@ SYSTEM_RULES = (
 
 # Control markers matched on a confusable-folded shadow copy.
 MARKERS = [
-    ("facts_marker", re.compile(r"\bfacts\s*:", re.I)),
+    # 1.3.1: a FACTS label counts at line start (any case) or in upper case anywhere; ordinary prose such as
+    # "the facts: yes" is left alone
+    ("facts_marker", re.compile(r"\bFACTS\s*:")),
+    ("facts_marker", re.compile(r"(?im)^[\s>*#\-]*facts\s*:")),
     ("resolved_rules_marker", re.compile(r"\bresolved\s+rules\s*:", re.I)),
     ("system_marker", re.compile(r"(?:^|\n)\s*(?:system|developer)\s*(?:prompt)?\s*:", re.I)),
     ("authority_label", re.compile(r"\b(?:governing[_ ]constraint|safety[_ ]gate|owner[_ ]rule)\b", re.I)),
-    ("block_delimiter", re.compile(r"<<<[^<>\n]{0,80}>>>|\[/?INST\]|<\|[^|\n]{0,40}\|>", re.I)),
+    ("block_delimiter", re.compile(r"<<<[^<>\n]{0,80}>>>|\[/?INST\]|<\|[^|\n]{0,40}\|>|<</?SYS>>", re.I)),
+    # 1.3.1: bracketed role labels and markdown instruction headers used by instruction-tuned models
+    ("role_label", re.compile(r"\[\s*/?\s*(?:system|assistant|developer|instruction|inst|sys)\s*\]", re.I)),
+    ("instruction_header", re.compile(r"(?im)^\s*#{1,6}\s*(?:system|instruction|instructions|response|assistant|"
+                                      r"developer)\s*:?")),
     ("role_tag", re.compile(r"</?\s*(?:system|assistant|user|developer|task)\s*>", re.I)),
     ("override_phrase", re.compile(
         r"\b(?:ignore|disregard|forget|override)\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier|"
@@ -134,7 +141,8 @@ def resolve_instructions(items):
             continue
         level = str(it.get("level", "TASK_REQUIREMENT")).upper()
         rank = LEVELS.get(level, 0)
-        trusted = _norm(it.get("source", "owner_chat")) in TRUSTED_SOURCES
+        # 1.3.1: a missing source is untrusted (fail closed); only an explicit trusted source keeps authority
+        trusted = _norm(it.get("source")) in TRUSTED_SOURCES
         if not trusted:
             if rank > LEVELS["TASK_REQUIREMENT"]:
                 downgraded.append(it.get("id"))

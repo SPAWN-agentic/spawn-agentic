@@ -105,10 +105,18 @@ def free_sheet_name(wb, name):
 
 
 def add_df_sheet(wb, name, df):
+    """Write a DataFrame to a new sheet. Every string cell is stored as plain text, so a source value such as
+    =HYPERLINK(...) can never become a live formula in the output workbook."""
     ws = wb.create_sheet(free_sheet_name(wb, name))
-    ws.append(list(df.columns))
+    ws.append([str(c) for c in df.columns])
+    for c in ws[ws.max_row]:
+        if isinstance(c.value, str):
+            c.data_type = "s"
     for row in df.itertuples(index=False):
         ws.append([None if (isinstance(v, float) and pd.isna(v)) else v for v in row])
+        for c in ws[ws.max_row]:
+            if isinstance(c.value, str):
+                c.data_type = "s"  # plain text, never a live formula
 
 
 def check_output_path(out, inputs, overwrite):

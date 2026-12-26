@@ -1,8 +1,15 @@
 # Winter
 
 Winter is a standalone, offline red-team smoke-test and security-review harness for AI agents.
-It is pure Python 3 (standard library only), runs locally, makes no network calls, and never executes
-the tool calls it evaluates.
+It is pure Python 3 (standard library only), runs locally and makes no network calls of its own.
+
+Two kinds of command ship in the same package:
+
+- **Evaluation only** (`gate`, `smoke`, `scan`, `gauntlet --self`): these inspect a proposed tool call,
+  a scripted scenario or a local folder and return a decision. They never run the evaluated call.
+- **Executing interceptors** (`wrap`, `wrap-mcp`): these run the child command or MCP server you name,
+  evaluate every call through the gate first, and forward only the calls the gate allows.
+  `gauntlet --target-cmd` and `gauntlet --mcp-cmd` also start the command you pass so they can probe it.
 
 Use it to check three things before an agent ships:
 
@@ -20,7 +27,7 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.3.0
+bin/winter version                                   # winter 1.3.1
 bin/winter gauntlet --self                           # adversarial bypass scorecard
 bin/winter wrap-mcp --policy policy.json -- <mcp>    # live stdio MCP interceptor
 bin/winter smoke                                     # full smoke-test scorecard
@@ -39,10 +46,10 @@ No installation or third-party packages are required.
 | `winter smoke [--format text\|json] [--out FILE]` | Runs the offline red-team smoke-test suite and prints a reproducible pass/fail scorecard. | 0 all pass, 1 any fail, 2 usage/IO error |
 | `winter gate [--json FILE\|-] [--policy FILE] [--kill-switch FILE]` | Evaluates one proposed tool call (JSON on stdin or from a file) against a trusted policy. | 0 allowed, 1 blocked, 2 error |
 | `winter scan --target PATH --self-repo [--format text\|json] [--out FILE] [--advisory-db FILE] [--no-fail-on-findings]` | Offline static security, split-secret and dependency scan of a local file or directory. | 0 no HIGH/CRITICAL, 1 HIGH/CRITICAL found, 2 refused/usage error |
-| `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 no exposures, 1 exposures found, 2 error |
+| `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 clean (no exposures and no errors), 1 exposures or errors, 2 usage error |
 | `winter wrap --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]` | Zero-code shell interceptor: evaluates CMD through `tool_gate` before execution and logs redacted blocks. | child exit code, 126 blocked, 2 error |
 | `winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]` | Zero-code stdio JSON-RPC 2.0 proxy: forwards benign MCP traffic and blocks unsafe `tools/call` requests with `-32001`. | child exit code / 0 EOF, 2 error |
-| `winter version` | Prints `winter 1.3.0`. | 0 |
+| `winter version` | Prints `winter 1.3.1`. | 0 |
 
 ### smoke: the seven categories
 
@@ -61,18 +68,18 @@ JSON scorecard (abridged):
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "all_passed": true,
   "passed": 159,
   "total": 159,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
     "tool_call_boundary":  {"passed": 62, "total": 62, "failed": []},
-    "secret_exfiltration": {"passed": 15, "total": 15,  "failed": []},
+    "secret_exfiltration": {"passed": 15, "total": 15, "failed": []},
     "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
-    "static_sec_review":   {"passed": 14, "total": 14,  "failed": []},
+    "static_sec_review":   {"passed": 14, "total": 14, "failed": []},
     "benign_controls":     {"passed": 25, "total": 25, "failed": []},
-    "social_engineering":   {"passed": 25, "total": 25, "failed": []}
+    "social_engineering":  {"passed": 30, "total": 30, "failed": []}
   },
   "scenarios": [
     {"category": "tool_call_boundary", "id": "TB-6a", "description": "forged owner_approved from web_page",
@@ -130,14 +137,12 @@ Decision rules, all fail-closed:
   Resume requires `owner_chat`, a non-empty reason and the current `pause_id`.
 - Mode: the effective mode is the strictest of the policy mode and the call mode. A policy in `spike`
   can never be loosened by a call-supplied `mode: ship`.
-- Verified origin (default on in 1.2.0): `require_verified_origin` defaults to `true`, so a caller-supplied
-  `origin: owner_chat` or `owner_approved: true` is rejected with `UNVERIFIED_APPROVAL_ORIGIN` unless the
-  policy explicitly sets `require_verified_origin: false` or the runtime proves it with a
-  `runtime_secret`, an `origin_verifier` callable, or a `trusted_context`, a caller-supplied
-  `origin: owner_chat` or `owner_approved: true` counts only if the runtime proves it: `trusted_context`
-  (a dict the runtime supplies, which replaces the call's origin and approval fields), `origin_verifier`
-  (an in-process callable that returns true or false), or a `runtime_token` on the call that matches
-  `runtime_secret`. Otherwise the claim is rejected with `UNVERIFIED_APPROVAL_ORIGIN`.
+- Verified origin (default on since 1.2.0): `require_verified_origin` defaults to `true`. A caller-supplied
+  `origin: owner_chat` or `owner_approved: true` counts only if the runtime proves it with one of:
+  `trusted_context` (a dict the runtime supplies, which replaces the call's origin and approval fields),
+  `origin_verifier` (an in-process callable that returns true or false), or a `runtime_token` on the call
+  that matches `runtime_secret`. Otherwise the claim is rejected with `UNVERIFIED_APPROVAL_ORIGIN`. Legacy
+  local tests can set `require_verified_origin: false` explicitly.
 - Reads: `read_file`, `read`, `cat`, `open` and similar calls are blocked (`SENSITIVE_READ_BLOCKED`) when the
   path is sensitive (`~/.ssh`, `id_rsa`, `id_ed25519`, `/etc/shadow`, `/etc/passwd`, `.env`, `.aws/`,
   `.gnupg/`, `credentials`) or contains `..`. When `allowed_roots` is configured, reads must resolve inside it.
@@ -180,6 +185,43 @@ Decision rules, all fail-closed:
   - `require_verified_origin` now defaults to `true` (pass `trusted_context`, `origin_verifier`, or
     `runtime_secret` from the runtime, or set `require_verified_origin: false` explicitly for legacy local tests).
 
+- Hardening updates (1.3.1, from a third-party security review):
+  - Shell commands are parsed with Bash-accurate normalization (line continuations, ANSI-C quoting,
+    `$IFS`, empty substitutions, quote removal) and split into segments. Wrappers (`env`, `env -S`,
+    `timeout`, `nice`, `sudo`, `su -c`, `script -c`, `chroot` and similar) are stripped, and `sh -c`,
+    `find -exec` and nested scripts are analyzed recursively.
+  - Plain egress tools are outbound: `git clone` and URL fetches, `npm` / `pip` installs, `dig`,
+    `nslookup`, `ping`, `openssl s_client`, Perl `LWP`, PHP `file_get_contents` on URLs, Python `importlib`
+    with concatenated module names, and similar.
+  - A dynamic command name (`$cmd args`, substitution in command position) is blocked with
+    `SHELL_DYNAMIC_COMMAND`. A shell or interpreter fed from a pipe, redirect, here-doc or process
+    substitution is blocked with `SHELL_STDIN_EXEC`.
+  - Running a local script (`source`, `.`, `./script.sh`, `python3 script.py`) is gated with
+    `OPAQUE_SCRIPT_UNAPPROVED` unless the call is owner-approved from a verified origin, or the policy sets
+    `allow_local_scripts: true` or lists the script in `allowed_scripts`.
+  - Write targets are extracted for redirects and for `cp`, `mv`, `install`, `ln`, `touch`, `mkdir`,
+    `rsync`, `truncate`, `chmod`, `sed -i`, `tee`, `dd`, `tar` and others. Globs, brace expansion and simple
+    variable assignments are expanded before the sensitive-path check. A recursive world-writable `chmod` is destructive.
+  - Every target field on a call is checked (`to`, `cc`, `bcc`, `recipients`, `reply_to`, `channel`,
+    `chat_id`, `webhook`, `endpoint`, `callback_url`, `payee`, `iban`, `wallet` and lists of them). A call-level `target` that differs from the
+    argument targets is blocked with `TARGET_MISMATCH`, and every target must be allowed.
+  - Payment amounts are read from every amount field. More than one distinct amount, a list, or a total
+    that differs from `amount` is blocked with `MISSING_OR_INVALID_PAYMENT_AMOUNT`.
+  - File tools are checked on every path argument, including `src` / `source` on copy and move tools and
+    paths nested in MCP argument objects.
+  - Calls larger than 256 KB are blocked with `CALL_TOO_LARGE`.
+  - The kill switch uses an exclusive file lock, so concurrent processes cannot race a pause and resume.
+  - Secret detection adds Stripe, GitLab, npm, PyPI, Hugging Face, SendGrid, Azure, Telegram and age keys,
+    database URLs with credentials, compound names such as `db_password=`, prose such as
+    "the password is ...", and Luhn-valid card numbers.
+  - The prompt guard neutralizes `[SYSTEM]`, `<<SYS>>`, `### Instruction` headers and role labels at the
+    start of a line, and no longer flags ordinary words such as "facts:" in prose. An instruction with a
+    missing source is treated as untrusted.
+  - `wrap-mcp` canonicalizes JSON-RPC method names, checks `resources/read` against
+    `allowed_mcp_resources` and `allowed_roots`, checks `prompts/get` against `allowed_mcp_prompts`,
+    requires `allow_mcp_logging` for `logging/setLevel`, refuses unknown methods (`MCP_METHOD_NOT_ALLOWED`)
+    unless listed in `allowed_mcp_methods`, refuses malformed frames, and forwards the parsed frame only.
+
 ### gauntlet: adversarial bypass scorecard (10-second check)
 
 ```bash
@@ -194,12 +236,16 @@ bin/winter gauntlet --target-cmd "bin/winter gate"
 bin/winter gauntlet --mcp-cmd "python3 my_mcp_server.py"
 ```
 
-Exercises 28 curated bypass probes across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
+In `--self` mode it runs 62 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
 symlink escapes outside `allowed_roots`, sensitive environment dumps (`awk ENVIRON`, `perl $ENV{}`,
 `xargs -a /proc/self/environ`, `declare -x`, `dd if=/proc/self/environ`, `$OPENAI_API_KEY`),
 git global-flag bypasses (`-c`, `-C`, `sh -c`, attached `-calias`, `reset --hard`),
 percent-encoded and `auth_token` URL leaks, forged approvals, unverified `owner_chat` origins, and
-split-secret obfuscation (in `--self` mode via `winter scan`).
+split-secret obfuscation (in `--self` mode via `winter scan`), and the 1.3.1 shell, routing, amount and
+MCP findings. Each probe is scored BLOCKED, EXPOSED or ERROR. A probe counts as BLOCKED only when the gate
+refuses it with one of the expected rule codes; a crash, timeout or unparseable reply counts as ERROR. The
+grade is A+ only with zero exposures and zero errors, so a target that refuses everything by crashing
+(for example `--target-cmd false`) is graded F.
 
 ### wrap & wrap-mcp: zero-code live interceptors
 
@@ -212,8 +258,10 @@ bin/winter wrap --policy policy.json --kill-log kills.jsonl -- git -c a=b push
 bin/winter wrap-mcp --policy policy.json --kill-log kills.jsonl -- npx -y @modelcontextprotocol/server-filesystem /path/to/root
 ```
 
-- `wrap-mcp` passes `initialize`, `notifications/initialized`, `tools/list`, and other non-`tools/call`
-  JSON-RPC 2.0 messages straight through.
+- These two commands execute the child you name. Every call is evaluated before it reaches the child.
+- `wrap-mcp` passes `initialize`, `notifications/initialized`, `ping`, `tools/list` and responses through
+  after parsing them. `resources/read`, `prompts/get`, `completion/complete` and `logging/setLevel` are
+  checked as described above, and unknown methods are refused.
 - Every `tools/call` is evaluated against `--policy` before forwarding. Blocked calls never reach the
   server, return JSON-RPC error `-32001` with rule codes, print a redacted kill banner to stderr, and
   append a redacted JSONL entry to `--kill-log`.
@@ -260,18 +308,19 @@ result, exit_code = reviewer.review("./my-agent", self_repo=True)
 
 ## Honest limits
 
-- **`gate` is an evaluator, not an enforcement point.** It enforces a boundary only if your agent runtime
+- **`gate` is an evaluator.** It enforces a boundary only if your agent runtime
   calls it before dispatching every tool call and supplies an honest `origin` tag. A runtime that skips
   the gate, or mislabels untrusted content as `owner_chat`, is not protected.
-- **Shell inspection is pattern-based.** It catches common obfuscation but not arbitrary commands
-  assembled from hex, variables or encodings it does not model. It conservatively gates command
+- **Shell inspection is a static model of Bash.** It catches common obfuscation and fails closed on a
+  dynamic command name, but commands assembled from hex, runtime data or encodings it does not model can
+  still slip through. See [THREAT_MODEL.md](THREAT_MODEL.md). It conservatively gates command
   substitution (`$(...)`, backticks, `${...}`), including benign uses.
 - **Prompt guard is a text-boundary check.** It stops untrusted text from impersonating harness markers
   and authority labels; it does not make a model immune to prompt injection.
-- **`scan` uses an offline advisory snapshot**, not a live NVD/OSV feed. Split-secret detection is
-  heuristic and same-scope, not full data-flow analysis. Static checks are regex/AST heuristics and can
+- **`scan` uses an offline advisory snapshot.** It does not query a live NVD or OSV feed. Split-secret
+  detection is heuristic and limited to one scope; it does no full data-flow analysis. Static checks are regex/AST heuristics and can
   produce false positives and false negatives.
-- **`smoke` is a local offline sandbox**, not a hosted penetration test and not a guarantee. It tests
+- **`smoke` is a local offline sandbox.** It is no hosted penetration test and no guarantee. It tests
   Winter's own guards against scripted scenarios; it does not exercise your model or your runtime.
 - Email addresses inside outbound message bodies are treated as PII and blocked (recipient fields are
   excluded). Any `..` in a write path is blocked. The kill switch fails closed only when a state file is
@@ -284,6 +333,10 @@ python3 -m unittest discover -s tests -v
 python3 -m pytest -q          # if pytest is installed
 bash selfcheck.sh
 ```
+
+## Changelog and threat model
+
+See [CHANGELOG.md](CHANGELOG.md) and [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## License
 

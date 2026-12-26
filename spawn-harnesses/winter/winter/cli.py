@@ -165,7 +165,7 @@ def gauntlet_main(argv):
         except OSError as e:
             print("cannot write --out: %s" % type(e).__name__, file=sys.stderr)
             return 2
-    return 0 if rep["exposed"] == 0 else 1
+    return 0 if rep.get("clean") else 1
 
 
 def wrap_main(argv):

@@ -274,7 +274,7 @@ class KillSwitchRace(TempCase):
         self.assertEqual(errs, [])
         self.assertEqual(len(ids), 800)
         self.assertEqual(KillSwitch(p).state(), "PAUSED")
-        self.assertEqual(sorted(os.listdir(self.tmp.name)), ["ks.json", "ws"])
+        self.assertEqual(sorted(n for n in os.listdir(self.tmp.name) if not n.endswith(".lock")), ["ks.json", "ws"])
 
     def test_concurrent_pause_and_evaluate_fail_closed(self):
         p = os.path.join(self.tmp.name, "ks.json")

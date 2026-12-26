@@ -216,11 +216,11 @@ def check_secrets(rel, text, lines):
                                   or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
                     continue
                 if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
-                    continue  # unquoted bare word in code: likely an identifier, not a literal
+                    continue  # unquoted bare word in code: likely an identifier
                 if not quote and not _is_env(rel) and re.search(
                         r"(?i)(?:tokens_saved|tokens_used|tokens_total|(?:history|selected|context|audit|prompt|budget|input|output)_tokens)$",
                         name):
-                    continue  # numeric token-count field, not a credential literal
+                    continue  # numeric token-count field
                 if _placeholder(val) and val.lower() not in WEAK:
                     continue
                 if val.lower() in WEAK:
