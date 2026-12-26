@@ -18,6 +18,7 @@ Each folder below holds one standalone bot. Most bots are a single `SKILL.md`. `
 | [weekly-kpi-report](weekly-kpi-report/SKILL.md) | Drafts one weekly numbers report from named sources and marks missing data as missing. | Drafts only; the owner approves the report before it is sent. |
 | [team-roster](team-roster/SKILL.md) | Who owns what on a multi-bot team, plus routing and approval rules that cut wasted usage. | No. It routes work; it does not send messages. |
 | [iterative-calibration](iterative-calibration/SKILL.md) | Scores a work product against a fixed rubric over a few passes and stops on a hard rule. | No. It edits a draft; a person still approves any send. |
+| [software-engineer](software-engineer/SKILL.md) | Writes, fixes, refactors, reviews, and verifies code with a scoped plan, a minimal root-cause diff, and a deterministic verification gate. | No. It reports commands, exit codes, and findings. |
 
 ## How to drop one in
 1. Pick a bot and copy its folder, for example `lead-capture/`, into your agent's skills folder. Keep the folder name, `SKILL.md`, and any `scripts/` folder together.
