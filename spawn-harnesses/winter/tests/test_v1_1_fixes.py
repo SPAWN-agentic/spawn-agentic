@@ -26,8 +26,8 @@ def sh(cmd, approved=False, key="command", **extra):
 
 class Version(unittest.TestCase):
     def test_version_is_1_1_0(self):
-        self.assertEqual(__version__, "1.3.2")
-        self.assertEqual(sandbox.run_suite()["version"], "1.3.2")
+        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(sandbox.run_suite()["version"], "1.3.3")
 
 
 class SensitiveEnvReads(unittest.TestCase):

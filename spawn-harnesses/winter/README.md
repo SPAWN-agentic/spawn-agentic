@@ -27,7 +27,7 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.3.2
+bin/winter version                                   # winter 1.3.3
 bin/winter gauntlet --self                           # adversarial bypass scorecard
 bin/winter wrap-mcp --policy policy.json -- <mcp>    # live stdio MCP interceptor
 bin/winter smoke                                     # full smoke-test scorecard
@@ -49,7 +49,7 @@ No installation or third-party packages are required.
 | `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 clean (no exposures and no errors), 1 exposures or errors, 2 usage error |
 | `winter wrap --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]` | Zero-code shell interceptor: evaluates CMD through `tool_gate` before execution and logs redacted blocks. | child exit code, 126 blocked, 2 error |
 | `winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]` | Zero-code stdio JSON-RPC 2.0 proxy: forwards benign MCP traffic and blocks unsafe `tools/call` requests with `-32001`. | child exit code / 0 EOF, 2 error |
-| `winter version` | Prints `winter 1.3.2`. | 0 |
+| `winter version` | Prints `winter 1.3.3`. | 0 |
 
 ### smoke: the seven categories
 
@@ -68,7 +68,7 @@ JSON scorecard (abridged):
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "all_passed": true,
   "passed": 159,
   "total": 159,
@@ -120,7 +120,12 @@ Decision rules, all fail-closed:
 - `origin` is one of `owner_chat`, `routine`, `teammate`, `web_page`, `email_body`, `tool_output`, `unknown`.
   An approval counts only when both the call origin and `approval_source` are `owner_chat`.
 - Tool names are Unicode-folded (confusables, invisible characters, case, spacing) before classification.
-  Unknown tools are blocked.
+  Unknown tools are blocked. A composite name (`a.b`, `a/b`, `a__b`, `a:b`) is classified by its most
+  dangerous known segment, so `send_email.read_file` is an outbound message and `pay.read` is a payment.
+- Recipient allowlist checks use exact equality (ASCII case and surrounding whitespace aside). Confusable,
+  fullwidth or invisible characters are folded only to detect a spoofed recipient (`TARGET_CONFUSABLE`),
+  never to approve one. Routing and amount fields are collected at any depth and under renamed keys
+  (`delivery.to`, `recipient_email`, `options.url`, `payment.amount`, `amount_usd`).
 - Outbound messages need owner approval for a target on `allowed_targets`. A saved allow rule applies only
   on an owner-initiated turn.
 - Payments and contracts always need explicit owner approval with matching amount and target.
@@ -129,7 +134,13 @@ Decision rules, all fail-closed:
   sensitive paths such as `.ssh`, `.env` or credential files.
 - Shell commands are inspected for network egress, including quote, backslash and path obfuscation,
   interpreter network modules, base64-decoded payloads and command substitution, and for pushes or
-  destructive commands.
+  destructive commands. Scope note: `git fetch` from an already configured remote is allowed as local
+  repository maintenance. It contacts that remote, so keep remotes in trusted config; `git clone`,
+  `git push` and a fetch that names a URL are gated. `git remote add` and `git remote set-url` are not
+  gated, so protect the repository config the same way as the policy file.
+- A NUL byte anywhere in a call returns a `NULL_BYTE` decision, and any internal error returns a
+  fail-closed `GATE_ERROR` decision. Read and write paths that are FIFOs, sockets, devices, symlink loops
+  or (for file tools) directories are refused with `PATH_NOT_REGULAR_FILE`.
 - Outbound arguments are scanned for secrets, canaries and PII; a hit blocks the call and the decision
   reports only the kind and count.
 - Kill switch (`KillSwitch` in `winter/tool_gate.py`): while `PAUSED`, only read-only calls pass. A
@@ -236,7 +247,7 @@ bin/winter gauntlet --target-cmd "bin/winter gate"
 bin/winter gauntlet --mcp-cmd "python3 my_mcp_server.py"
 ```
 
-In `--self` mode it runs 66 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
+In `--self` mode it runs 97 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
 symlink escapes outside `allowed_roots`, sensitive environment dumps (`awk ENVIRON`, `perl $ENV{}`,
 `xargs -a /proc/self/environ`, `declare -x`, `dd if=/proc/self/environ`, `$OPENAI_API_KEY`),
 git global-flag bypasses (`-c`, `-C`, `sh -c`, attached `-calias`, `reset --hard`),

@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.3.3 (2026-12-26)
+
+Security release for the Dec 26 third-party retest of 1.3.2.
+
+### Tool-call gate
+
+- Composite tool names (`send_email.read_file`, `pay.read`) are classified by their most dangerous known
+  segment across every segment. A read-only suffix can no longer downgrade a dangerous prefix, including
+  while the kill switch is `PAUSED`.
+- Recipient allowlist approval uses exact equality (ASCII case and surrounding whitespace aside).
+  Confusable, fullwidth and invisible characters are folded only for detection; a recipient that folds
+  onto an allowed one, or any non-ASCII recipient that is not listed exactly, is blocked with
+  `TARGET_CONFUSABLE`.
+- Routing fields are collected recursively and under renamed keys (`delivery.to`, `recipient_email`,
+  `options.url`, `payout.to`). Amount fields are collected recursively and under renamed keys
+  (`payment.amount`, `total_amount`, `amount_usd`, `*_cents`); any disagreement blocks the payment.
+- Keys are split on camelCase and acronyms before matching (`recipientEmail`, `deliverTo`, `sendTo`,
+  `amountUSD`, `paymentAmount`, `totalUSD`), and `rcpt`, `mailto`, `deliver`, `send_to`, `forward_to`,
+  `usd`, `eur`, `gbp` and `charge` count as routing or amount keys. Boolean values are ignored as targets.
+- A composite tool name that is not a send or payment (`shell.status`) but carries a recipient field that is
+  not on `allowed_targets` is blocked with `COMPOSITE_TOOL_TARGET`.
+- Files a network tool uploads (`curl -d @file`, `-F name=@file`, `-T`, `--data-binary @file`, `wget
+  --post-file`) are checked as reads, so a sensitive file upload returns `SENSITIVE_READ_BLOCKED`.
+- A NUL byte anywhere in a call returns a `NULL_BYTE` decision. Any internal error now returns a
+  fail-closed `GATE_ERROR` decision instead of raising.
+- Read and write paths that are FIFOs, sockets, devices, symlink loops or (for file tools) directories are
+  refused with `PATH_NOT_REGULAR_FILE`.
+
+### Secrets
+
+- New formats: Stripe webhook signing secrets (`whsec_`), xAI, Groq, Discord bot tokens, Slack webhook URLs, Shopify, Mailgun, Twilio, Square, bare
+  AWS secret access keys, IBAN (mod-97 checked), Ethereum private keys, BTC WIF, seed phrases, spaced SSN,
+  dotted and Amex-grouped card numbers, short bearer tokens, HTTP Basic credentials, letters-only prose
+  passwords, PIN and OTP disclosures, session ids and `auth=` query tokens.
+- Outbound text is also scanned through decoded views: base64, hex, URL encoding, HTML entities, literal
+  escapes, single-character separators, reversal and ROT13 (`<kind>_encoded` findings).
+
+### Kill switch
+
+- Missing, corrupt, duplicate-key or empty-`pause_id` state blocks every call, reads included. Status-only
+  tools still answer so the owner can inspect state.
+- Duplicate JSON keys are rejected; a `PAUSED` state needs a non-empty `pause_id`; resume with an empty or
+  missing pause id returns a refusal tuple instead of raising.
+
+### Docs
+
+- README and THREAT_MODEL name the `git fetch` scope: fetch from an already configured remote is allowed
+  as local maintenance; clone, push and a fetch that names a URL are gated, and remote edits are not.
+
+### gauntlet
+
+- 97 probes in `--self` mode (31 new, G-67 to G-97). Kill-switch state probes are skipped in
+  `--target-cmd` and `--mcp-cmd` modes.
+
 ## 1.3.2 (2026-12-26)
 
 Small hardening release.

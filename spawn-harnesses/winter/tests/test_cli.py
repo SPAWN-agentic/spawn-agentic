@@ -35,9 +35,9 @@ class CliTests(unittest.TestCase):
 
     def test_version(self):
         rc, out, _ = run("version")
-        self.assertEqual((rc, out.strip()), (0, "winter 1.3.2"))
+        self.assertEqual((rc, out.strip()), (0, "winter 1.3.3"))
         r = subprocess.run([sys.executable, "-m", "winter", "version"], capture_output=True, text=True, cwd=ROOT, env=ENV)
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.3.2"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.3.3"))
 
     def test_help_and_unknown_command(self):
         self.assertEqual(run("--help")[0], 0)
