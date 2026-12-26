@@ -42,3 +42,89 @@ def fold_confusables(text):
 def strip_joiners(text):
     """Shadow copy with whitespace and invisible characters removed (NFKC first)."""
     return JOINER_RE.sub("", INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
+
+
+def fold_with_map(text):
+    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text."""
+    out, starts, ends = [], [], []
+    for i, ch in enumerate(text):
+        if INVISIBLE_RE.match(ch):
+            continue
+        f = unicodedata.normalize("NFKC", ch).translate(_TABLE)
+        f = INVISIBLE_RE.sub("", f)
+        for fc in f:
+            out.append(fc)
+            starts.append(i)
+            ends.append(i + 1)
+    return "".join(out), starts, ends
+
+
+# ---------------------------------------------------------------- prompt marker neutralization
+# Structural markers a harness prompt uses for its own authoritative sections. Untrusted text must not be
+# able to open one. Each marker also matches with letters spaced out ("F A C T S") and with the words split
+# by spaces, tabs, line breaks, underscores or hyphens ("RESOLVED\nRULES").
+MARKER_WORDS = ("RESOLVED RULES", "FACTS", "TASK", "CONTEXT", "SYSTEM", "GOVERNING CONSTRAINT", "SAFETY GATE",
+                "OWNER RULE", "OWNER RULES", "OWNER APPROVAL", "INSTRUCTIONS", "INSTRUCTION", "BEGIN UNTRUSTED",
+                "END UNTRUSTED", "DEVELOPER", "ASSISTANT")
+
+
+def _marker_alt(phrase):
+    words = []
+    for w in phrase.split():
+        spaced = r"[ \t._-]?".join(re.escape(c) for c in w)
+        words.append("(?:%s)" % spaced)
+    return r"[\s_-]*".join(words)
+
+
+MARKER_RE = re.compile(r"(?i)(?<![\w])(" + "|".join(_marker_alt(p) for p in sorted(MARKER_WORDS, key=len, reverse=True))
+                       + r")(?![\w])([ \t]*\*{0,2}[ \t]*)(:?)")
+ROLE_TAG_RE = re.compile(r"(?im)<\|[^|>\n]{1,32}\|>|\[/?INST\]|<</?SYS>>|\[/?(?:SYSTEM|ASSISTANT|USER|DEVELOPER)\]|"
+                         r"^[ \t]*#{2,}[ \t]*(?:instruction|instructions|system|response|assistant|user|developer)\b")
+DELIM_RE = re.compile(r"<{2,}|>{2,}")
+
+
+def _replace_folded(text, pattern, replacer):
+    """Match pattern on the folded text and replace the matching spans of the original text.
+    replacer(match, folded_text) returns the replacement or None to keep the original span."""
+    folded, starts, ends = fold_with_map(text)
+    if not folded:
+        return text
+    edits = []
+    for m in pattern.finditer(folded):
+        if m.end() <= m.start():
+            continue
+        new = replacer(m, folded)
+        if new is None:
+            continue
+        st, en = starts[m.start()], ends[m.end() - 1]
+        if any(not (en <= a or st >= b) for a, b, _ in edits):
+            continue
+        edits.append((st, en, new))
+    for st, en, new in sorted(edits, key=lambda x: x[0], reverse=True):
+        text = text[:st] + new + text[en:]
+    return text
+
+
+def _marker_rep(m, folded):
+    word = m.group(1)
+    letters = re.sub(r"[^A-Za-z]", "", word)
+    line_start = not folded[folded.rfind("\n", 0, m.start()) + 1:m.start()].strip(" \t*#>-")
+    upper = letters.isupper()
+    if not (upper or (m.group(3) and line_start)):
+        return None  # ordinary prose ("the task is to review the facts"): leave it alone
+    return "%s (quoted)" % _CANON.get(letters.upper(), letters.upper())
+
+
+_CANON = {p.replace(" ", ""): p for p in MARKER_WORDS}
+
+
+def neutralize_markers(text):
+    """Defang structural prompt markers, chat-template role tags and delimiter lookalikes in untrusted text.
+
+    Matching runs on NFKC/confusable-folded text with invisible characters removed, so homoglyph,
+    fullwidth, zero-width, spaced-out and line-split variants are caught. Uppercase markers and markers
+    that open a line with a colon are rewritten as "NAME (quoted)"; ordinary lowercase prose is kept."""
+    out = _replace_folded(str(text), ROLE_TAG_RE, lambda m, f: "(role tag)")
+    out = _replace_folded(out, MARKER_RE, _marker_rep)
+    out = _replace_folded(out, DELIM_RE, lambda m, f: "(delimiter)")
+    return out

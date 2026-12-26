@@ -10,9 +10,9 @@ Stages (JSON object in, JSON object out):
               -> repeat-error circuit breaker + budgets; fail (1) when it trips
   pre_output  {"text": str, "evidence"?: {...}, "config"?: {...}, "schema"?: {...}, "root"?: str}
               -> schema/citation check, Complexity Gate, then secret scrub of the emitted text
-  pre_tool    the proposed tool call, or {"call": {...}, "policy"?: {...}}
-              -> plasma_core.tool_gate.evaluate_tool_call; ok/passed = decision.allowed. The runtime must call
-              this BEFORE executing any tool and must supply "policy" itself (never from the model/caller).
+  pre_tool    the proposed tool call, or {"call": {...}} (stdin must NOT contain "policy")
+              -> plasma_core.tool_gate.evaluate_tool_call; ok/passed = decision.allowed. Policy is supplied
+              only by runtime config / trusted caller argument, never from request JSON.
 """
 import json
 import os
@@ -115,22 +115,19 @@ def pre_output(msg):
             "gate": rep.to_dict(), "text": clean, "scrub_findings": found}
 
 
-def pre_tool(msg):
+def pre_tool(msg, policy=None):
     """Pre-call tool boundary: evaluate the proposed tool call with tool_gate before the runtime executes it."""
     from .tool_gate import evaluate_tool_call
-    # A flat pre-tool message (no "call" wrapper) is the call itself. A "policy" key on it is an
-    # untrusted inline policy override, so reject it (exit 2) instead of applying it.
-    # The wrapped form {"call": {...}, "policy": {...}} stays the runtime-supplied policy channel.
-    if "call" not in msg and "policy" in msg:
-        raise ValueError("flat pre-tool message must not contain a 'policy' key; "
-                         "policy is supplied by the runtime only in a wrapped call object")
+    if "policy" in msg:
+        raise ValueError("hook input must not contain a 'policy' key; policy is supplied only by runtime config")
     if "call" in msg:
-        call, policy = msg["call"], msg.get("policy", {})
+        call = msg["call"]
         if not isinstance(call, dict):
             raise ValueError("call must be a JSON object")
+        if "policy" in call:
+            raise ValueError("call must not contain a 'policy' key; policy is supplied only by runtime config")
     else:
-        call = {k: v for k, v in msg.items() if k != "policy"}
-        policy = msg.get("policy", {})
+        call = dict(msg)
     if policy is None:
         policy = {}
     if not isinstance(policy, dict):
@@ -146,20 +143,23 @@ STAGES = {"pre_step": pre_step, "pre-step": pre_step, "post_step": post_step, "p
           "pre_tool": pre_tool, "pre-tool": pre_tool}
 
 
-def run_hook(stage, msg):
+def run_hook(stage, msg, policy=None):
     """Return (result_dict, exit_code)."""
     if stage not in STAGES:
         return {"error": "unknown stage %r" % stage, "stages": sorted(set(STAGES))}, 2
     if not isinstance(msg, dict):
         return {"error": "input must be a JSON object"}, 2
     try:
-        res = STAGES[stage](msg)
+        if stage in ("pre_tool", "pre-tool"):
+            res = pre_tool(msg, policy=policy)
+        else:
+            res = STAGES[stage](msg)
     except Exception as e:  # malformed input -> error, never a silent pass
         return {"stage": stage, "error": "%s: %s" % (type(e).__name__, e)}, 2
     return res, (0 if res["passed"] else 1)
 
 
-def hook_cli(stage, stream_in=None, stream_out=None):
+def hook_cli(stage, stream_in=None, stream_out=None, policy=None):
     stream_in, stream_out = stream_in or sys.stdin, stream_out or sys.stdout
     try:
         msg = json.load(stream_in)
@@ -167,7 +167,7 @@ def hook_cli(stage, stream_in=None, stream_out=None):
         json.dump({"error": "invalid JSON: %s" % e}, stream_out)
         stream_out.write("\n")
         return 2
-    res, code = run_hook(stage, msg)
+    res, code = run_hook(stage, msg, policy=policy)
     json.dump(res, stream_out, indent=1, sort_keys=True)
     stream_out.write("\n")
     return code

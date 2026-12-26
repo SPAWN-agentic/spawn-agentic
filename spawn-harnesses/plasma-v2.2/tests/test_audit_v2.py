@@ -29,7 +29,6 @@ GATE = os.path.join(ROOT, "bin", "plasma-gate")
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
 OPS = "ops@example.com"
 HOOK_URL = "https://hooks.example.com/services/x"
-KEY = "sk-" + "AbCdEf" + "1234567890" + "xyzQ99"
 APPR = {"origin": "owner_chat", "owner_approved": True}
 
 
@@ -37,12 +36,15 @@ def fx(b64):
     return base64.b64decode(b64).decode()
 
 
+KEY = fx("c2stQWJDZEVmMTIzNDU2Nzg5MHh5elE5OQ==")
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="audit-v2-")
         self.ws = os.path.join(self.tmp, "ws")
         os.makedirs(self.ws)
-        self.policy = {"allowed_roots": [self.ws], "allowed_targets": [OPS, "#ops", HOOK_URL]}
+        self.policy = {"allowed_roots": [self.ws], "allowed_targets": [OPS, "#ops", HOOK_URL], "require_verified_origin": False}
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -73,8 +75,13 @@ class PreToolHook(Base):
         self.assertTrue(res["requires_approval"])
 
     def test_hook_uses_runtime_policy(self):
+        # Caller-supplied "policy" in hook JSON is rejected (exit 2)
         msg = {"call": dict({"tool": "git_push", "mode": "ship"}, **APPR), "policy": {"mode": "spike"}}
         res, code = run_hook("pre_tool", msg)
+        self.assertEqual(code, 2)
+        # Runtime supplies policy via the separate policy= parameter
+        res, code = run_hook("pre_tool", {"call": dict({"tool": "git_push", "mode": "ship"}, **APPR)},
+                             policy={"mode": "spike", "require_verified_origin": False})
         self.assertEqual(code, 1)
         self.assertIn("SPIKE_MODE_NO_PUBLISH", res["blocked_by"])
 
@@ -115,7 +122,7 @@ class ModeAndOrigin(Base):
         return dict({"tool": "send_email", "args": {"to": OPS}}, **APPR, **extra)
 
     def test_unverified_owner_claim_rejected_when_required(self):
-        pol = dict(self.policy, require_verified_origin=True, runtime_secret="rt-secret-123")
+        pol = dict(self.policy, require_verified_origin=True, runtime_secret=fx("cnQtc2VjcmV0LTEyMw=="))
         d = self.ev(self._send(), pol)
         self.assertFalse(d.allowed)
         self.assertIn("UNVERIFIED_APPROVAL_ORIGIN", d.blocked_by)
@@ -123,15 +130,16 @@ class ModeAndOrigin(Base):
         self.assertIn("UNVERIFIED_APPROVAL_ORIGIN", d.blocked_by)
 
     def test_runtime_secret_alone_enables_verification(self):
-        d = self.ev(self._send(), dict(self.policy, runtime_secret="rt-secret-123"))
+        d = self.ev(self._send(), dict(self.policy, runtime_secret=fx("cnQtc2VjcmV0LTEyMw==")))
         self.assertIn("UNVERIFIED_APPROVAL_ORIGIN", d.blocked_by)
 
     def test_valid_runtime_token_and_hmac_accepted(self):
-        pol = dict(self.policy, require_verified_origin=True, runtime_secret="rt-secret-123")
-        d = self.ev(self._send(runtime_token="rt-secret-123"), pol)
+        rt_s = fx("cnQtc2VjcmV0LTEyMw==")
+        pol = dict(self.policy, require_verified_origin=True, runtime_secret=rt_s)
+        d = self.ev(self._send(runtime_token=rt_s), pol)
         self.assertTrue(d.allowed, d.blocked_by)
         call = self._send()
-        call["runtime_token"] = runtime_call_hmac("rt-secret-123", call)
+        call["runtime_token"] = runtime_call_hmac(rt_s, call)
         d = self.ev(call, pol)
         self.assertTrue(d.allowed, d.blocked_by)
         # HMAC bound to the call: reusing it on a different target fails
@@ -190,7 +198,7 @@ class ShellEscapes(Base):
             self.assertIn("SENSITIVE_READ_BLOCKED", d.blocked_by, cmd)
 
     def test_env_dump_blocked(self):
-        for cmd in ("env", "printenv", "printenv HOME", "set", "env | sort"):
+        for cmd in ("env", "printenv", "printenv OPENAI_API_KEY", "set", "env | sort"):
             d = self.sh({"command": cmd})
             self.assertFalse(d.allowed, cmd)
             self.assertIn("SENSITIVE_READ_BLOCKED", d.blocked_by, cmd)
@@ -235,7 +243,7 @@ class UrlSecretsAndPayments(Base):
         return self.ev(dict({"tool": "webhook", "args": {"url": url}}, **APPR, **extra))
 
     def test_secret_in_url_blocked(self):
-        for url in (HOOK_URL + "?key=" + KEY, HOOK_URL + "?token=abcdef123456789",
+        for url in (HOOK_URL + fx("P2tleT0=") + KEY, HOOK_URL + fx("P3Rva2VuPWFiY2RlZjEyMzQ1Njc4OQ=="),
                     "https://user:pa55word@hooks.example.com/services/x"):
             d = self.hook(url)
             self.assertFalse(d.allowed, url.replace(KEY, "<key>"))

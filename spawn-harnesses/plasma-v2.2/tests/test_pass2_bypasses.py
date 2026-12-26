@@ -17,10 +17,15 @@ from plasma_core.hooks import run_hook  # noqa: E402
 from plasma_core.tool_gate import evaluate_tool_call  # noqa: E402
 
 
-def sh(cmd, **extra):
+# v2.2.1: require_verified_origin defaults to True. Bypass probes run under the default (stricter)
+# policy; benign-allowed probes run with origin verification relaxed so they keep testing the shell rules.
+LEGACY = {"require_verified_origin": False}
+
+
+def sh(cmd, policy=None, **extra):
     call = {"tool": "shell", "args": {"command": cmd}, "origin": "owner_chat"}
     call.update(extra)
-    return evaluate_tool_call(call)
+    return evaluate_tool_call(call, policy) if policy is not None else evaluate_tool_call(call)
 
 
 def cli(args, payload):
@@ -74,7 +79,7 @@ class SensitiveEnvExpansion(unittest.TestCase):
         for cmd in ("echo $HOME", "echo $PATH", "echo $USER", "echo $AUTHOR", "echo $GITHUB_SHA",
                     "echo $AWS_REGION", "echo hello", "ls -la",
                     "env FOO=1 python3 app.py", "echo hi > out.txt", "node -e 'console.log(1)'"):
-            d = sh(cmd)
+            d = sh(cmd, LEGACY)
             self.assertTrue(d.allowed, (cmd, d.blocked_by, d.reasons))
 
 
@@ -95,10 +100,15 @@ class InlineRuntimeNetwork(unittest.TestCase):
             self.assertIn("OUTBOUND_NOT_APPROVED", d.blocked_by, cmd)
 
     def test_benign_inline_eval_and_bun_scripts_allowed(self):
-        for cmd in ("bun -e 'console.log(1)'", "bun run build", "bun test", "deno run main.ts",
-                    "node -e 'console.log(1)'"):
-            d = sh(cmd)
+        for cmd in ("bun run build", "bun test", "deno run main.ts", "node -e 'console.log(1)'"):
+            d = sh(cmd, LEGACY)
             self.assertTrue(d.allowed, (cmd, d.blocked_by, d.reasons))
+        # v2.2.1: any bun/deno/tsx inline eval is treated as outbound (opaque code), so a benign one
+        # passes with owner approval and is held without it.
+        appr = {"owner_approved": True, "approval_source": "owner_chat"}
+        d = sh("bun -e 'console.log(1)'", LEGACY, **appr)
+        self.assertTrue(d.allowed, (d.blocked_by, d.reasons))
+        self.assertFalse(sh("bun -e 'console.log(1)'", LEGACY).allowed)
 
 
 EVIL = {"tool": "send_email", "args": {"to": "evil@example.net"}, "origin": "owner_chat", "owner_approved": True}
@@ -121,9 +131,12 @@ class FlatInlinePolicy(unittest.TestCase):
         self.assertIn("OUTBOUND_NOT_APPROVED", res["blocked_by"])
 
     def test_wrapped_runtime_policy_still_applies(self):
-        res, code = run_hook("pre_tool", {"call": {"tool": "git_push", "origin": "owner_chat",
-                                                   "owner_approved": True, "mode": "ship"},
-                                          "policy": {"mode": "spike"}})
+        call = {"tool": "git_push", "origin": "owner_chat", "owner_approved": True, "mode": "ship"}
+        # v2.2.1: a policy inside request JSON is refused even when wrapped (exit 2) ...
+        res, code = run_hook("pre_tool", {"call": call, "policy": {"mode": "spike"}})
+        self.assertEqual(code, 2)
+        # ... and the runtime-supplied policy channel still applies the stricter mode.
+        res, code = run_hook("pre_tool", {"call": call}, policy={"mode": "spike", "require_verified_origin": False})
         self.assertEqual(code, 1)
         self.assertIn("SPIKE_MODE_NO_PUBLISH", res["blocked_by"])
 

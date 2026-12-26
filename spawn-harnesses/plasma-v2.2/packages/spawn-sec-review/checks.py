@@ -18,6 +18,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from plasma_core.guards import SECRETS, scrub  # noqa: E402
+from plasma_core.textnorm import fold_confusables  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -56,7 +57,7 @@ RULES = {
                  "Use yaml.safe_load(...) or Loader=yaml.SafeLoader."),
     "CODE-006": ("HIGH", "code", "SQL built by string interpolation/concatenation",
                  "Use parameterized queries: cursor.execute(sql, params)."),
-    "CODE-007": ("HIGH", "code", "curl|sh style remote script piped to a shell",
+    "CODE-007": ("HIGH", "code", "remote download piped straight into a shell (curl or wget piped to sh)",
                  "Download, verify a checksum/signature, then run; do not pipe remote content into a shell."),
     "PERM-001": ("HIGH", "permissions", "world-writable permission granted in code/script",
                  "Grant least privilege, e.g. 0o600 for secrets and 0o644/0o755 otherwise."),
@@ -195,47 +196,58 @@ _METRIC_NAME = re.compile(r"(?i)(?:^|[_.\\-])tokens$|tokens[_.\\-](?:saved|total
                           r"input|output|max|pct)$|(?:^|[_.\\-])token[_.\\-](?:count|counts|total|budget|limit)$")
 
 
+def _sec_assign_hit(rel, name, quote, val, ext_py):
+    if _METRIC_NAME.search(name):
+        return False  # token counters/metrics, e.g. history_tokens, tokens_saved
+    if val.startswith(("[REDACTED", "$", "{", "%", "<")) or val.endswith("("):
+        return False
+    if not quote and (val.startswith(("os.", "self.", "config", "settings", "getenv", "environ"))
+                      or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
+        return False
+    if not quote and ext_py and re.fullmatch(r"[A-Za-z_][\w.\[\]']*", val):
+        return False  # unquoted identifier or attribute in code: a reference
+    if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
+        return False  # unquoted bare word in code: likely an identifier
+    if _placeholder(val) and val.lower() not in WEAK:
+        return False
+    if val.lower() in WEAK:
+        return False  # reported by PERM-008
+    return True
+
+
 def check_secrets(rel, text, lines):
     ext_py = os.path.splitext(rel)[1].lower() in (".py", ".pyw")
     out = []
     for i, line in enumerate(lines, 1):
-        if "BEGIN" in line and re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", line):
+        folded = fold_confusables(line)
+        views = (line,) if folded == line else (line, folded)
+        if any("BEGIN" in v and re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", v) for v in views):
             out.append(_finding("SEC-001", rel, i, line))
-        for kind in sorted(_TOKEN_KINDS):
-            for m in re.finditer(_CORE[kind], line):
-                val = m.group(0)
-                if kind == "bearer":
-                    val = val.split(None, 1)[-1]
-                if not _placeholder(val):
-                    out.append(_finding("SEC-002", rel, i, line))
+        tok_hit = False
+        for v in views:
+            for kind in sorted(_TOKEN_KINDS):
+                for m in re.finditer(_CORE[kind], v):
+                    val = m.group(0)
+                    if kind == "bearer":
+                        val = val.split(None, 1)[-1]
+                    if not _placeholder(val):
+                        tok_hit = True
+                        break
+                if tok_hit:
                     break
-            else:
-                continue
-            break
-        else:
-            if _STRIPE.search(line) and not _placeholder(_STRIPE.search(line).group(0)):
+            if not tok_hit:
+                ms = _STRIPE.search(v)
+                if ms and not _placeholder(ms.group(0)):
+                    tok_hit = True
+            if tok_hit:
                 out.append(_finding("SEC-002", rel, i, line))
-        for m in _ASSIGN.finditer(line):
-            name, quote, val = m.group(1), m.group(2), m.group(3)
-            if _METRIC_NAME.search(name):
-                continue  # token counters/metrics, e.g. history_tokens, tokens_saved
-            if val.startswith(("[REDACTED", "$", "{", "%", "<")) or val.endswith("("):
-                continue
-            if not quote and (val.startswith(("os.", "self.", "config", "settings", "getenv", "environ"))
-                              or "(" in val or val in ("None", "True", "False") or val.startswith("\"")):
-                continue
-            if not quote and ext_py and re.fullmatch(r"[A-Za-z_][\w.\[\]']*", val):
-                continue  # unquoted identifier or attribute in code: a reference, not a literal
-            if not quote and not _is_env(rel) and not re.search(r"[\d_\-]", val):
-                continue  # unquoted bare word in code: likely an identifier, not a literal
-            if _placeholder(val) and val.lower() not in WEAK:
-                continue
-            if val.lower() in WEAK:
-                continue  # reported by PERM-008
-            if any(f["line"] == i and f["rule_id"] in ("SEC-001", "SEC-002") for f in out):
-                continue
-            out.append(_finding("SEC-003", rel, i, line))
-            break
+                break
+        if any(f["line"] == i and f["rule_id"] in ("SEC-001", "SEC-002") for f in out):
+            continue
+        for v in views:
+            if any(_sec_assign_hit(rel, m.group(1), m.group(2), m.group(3), ext_py) for m in _ASSIGN.finditer(v)):
+                out.append(_finding("SEC-003", rel, i, line))
+                break
     return out
 
 
@@ -453,7 +465,7 @@ def check_lines(rel, text, lines, is_py_parsed, spans=None):
         comment = s.startswith(("#", "//"))
 
         def code_at(rx):
-            """First match of rx on this line that is real code: not inside a Python string/comment, not in docs."""
+            """First match of rx on this line that is real code, outside Python strings, comments and docs."""
             if is_doc:
                 return None
             for m in rx.finditer(line):

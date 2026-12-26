@@ -14,10 +14,18 @@ remote hosts, and writes nothing into the target.
 Exit codes: `0` no HIGH/CRITICAL findings (or `--no-fail-on-findings`), `1` HIGH/CRITICAL findings (or the
 summary failed the Complexity Gate), `2` scope refusal or usage error.
 
-## Scope rules (hard guard, `scope.py`)
+## Scope rules (`scope.py`)
+
+`--self-repo` and `--auth-file` are attestations by the operator: the tool cannot prove who owns a repo or who
+wrote an auth file. What it enforces is scope: the target must be local, must exist, must stay inside the
+attested root, and may not reach outside it through symlinks.
 
 - `--target` must be an explicit, existing local file or directory.
 - Plus either `--self-repo` (own repos) or `--auth-file <scope.json>` (written authorization).
+- With `--self-repo` the target itself may not be a symlink to another location (`SYMLINK_ESCAPE`), and a
+  filesystem root is refused (`TARGET_TOO_BROAD`).
+- An auth file `scope_paths` entry that covers a filesystem root or the home folder is refused
+  (`AUTH_SCOPE_TOO_BROAD`).
 - The auth file must contain `authorized_by` (string), `date`, `scope_paths` (list of existing local paths,
   relative ones resolve against the auth file's folder) and `expires_at` (ISO date or datetime; a bare date
   is valid through the end of that day). Missing, malformed, expired, future-dated, or out-of-scope
@@ -94,8 +102,10 @@ kind, file, line and a redacted preview such as `sk-...[REDACTED]`; the reconstr
 ## Report export
 
 - `--format text|json` (default `text`, unchanged output).
-- `--out <path>` writes the formatted report to a file (parent directories are created) and keeps the same
-  exit code. The report is still printed to stdout. An unwritable path gives `OUT_UNWRITABLE`, exit 2.
+- `--out <path>` writes the formatted report to a new file (parent directories are created), or replaces an
+  earlier report from this tool, and keeps the same exit code. The report is still printed to stdout. A
+  symlink, a directory, a denied path, a path inside the reviewed target, or any other existing file is
+  refused with `OUT_REFUSED`, exit 2. An unwritable path gives `OUT_UNWRITABLE`, exit 2.
 - JSON keeps all legacy fields (`tool`, `version`, `scope`, `counts`, `summary` text, `gate`, `exit_code`)
   and adds `schema_version`, `target`, `summary_stats` (`total`, `by_severity`, `passed`), and
   `dependencies`. `passed` is true when the exit code is 0. Each finding has `rule_id`, `severity`,
@@ -131,7 +141,7 @@ function return values, or with `%`/`.format` are not reassembled. Unquoted shel
 but unquoted `$VAR` expansions outside double quotes are not. Lock files other than `package-lock.json`
 (poetry.lock, Pipfile.lock, yarn.lock) are not parsed. Manifests over 1 MB are skipped like other files.
 
-Regex/AST heuristics, not data-flow analysis. Python calls are read from the AST, so `shell=True` inside a
+Regex/AST heuristics only; no data-flow analysis. Python calls are read from the AST, so `shell=True` inside a
 string literal (for example a template that generates code) is not flagged. Containment checks are detected
 by keywords (`realpath`, `commonpath`, `startswith`, ...) in the enclosing function.
 

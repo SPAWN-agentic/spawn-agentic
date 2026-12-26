@@ -70,7 +70,7 @@ class TestModeCli(unittest.TestCase):
         self.assertEqual(cli("gate", stdin="All tests pass.").returncode, 1)
         self.assertEqual(cli("scrub", stdin="clean text").returncode, 0)
         self.assertEqual(cli("hook", "pre-output", stdin='{"text":"Here is the plan."}').returncode, 0)
-        self.assertEqual(cli("version").stdout.strip(), "SPAWN|plasma 2.2.0")
+        self.assertEqual(cli("version").stdout.strip(), "SPAWN|plasma 2.2.1")
         self.assertEqual(cli("nope").returncode, 2)
 
 

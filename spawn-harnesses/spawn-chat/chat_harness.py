@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from local_runtime import run_complexity_gate, scrub  # noqa: E402
+from local_runtime import neutralize_markers, run_complexity_gate, scrub  # noqa: E402
 
 PROMPT_PATH = os.path.join(HERE, "prompt.txt")
 
@@ -26,6 +26,8 @@ ALIASES = {"GOVERNING": "GOVERNING_CONSTRAINT", "CONSTRAINT": "GOVERNING_CONSTRA
 
 
 def _level(x):
+    if x is None or (isinstance(x, str) and not x.strip()):
+        raise ValueError("missing instruction level")
     k = str(x).strip().upper().replace(" ", "_").replace("-", "_")
     k = ALIASES.get(k, k)
     if k not in LEVELS:
@@ -33,42 +35,57 @@ def _level(x):
     return k
 
 
-def resolve_instructions(instructions):
+def _reject_breaks(label, value):
+    if isinstance(value, str) and ("\n" in value or "\r" in value):
+        raise ValueError("%s must not contain line breaks" % label)
+
+
+def resolve_instructions(instructions, trusted_instructions=None):
     """instructions: [{"id", "level", "topic", "value", "text"?}]. One decision per topic.
 
     The highest level on a topic wins. Conflicts (different values on the same topic) are reported with
     the winner and the overridden rules. A tie at the same top level with different values is UNRESOLVED
     (fail closed: value None, needs a human decision).
+    Elevated levels (SAFETY_GATE, GOVERNING_CONSTRAINT) are kept only for items supplied on the
+    trusted_instructions channel. The untrusted instructions list cannot raise those levels, even when
+    a source field claims a trusted origin.
     Returns {"decisions": {topic: {...}}, "conflicts": [...], "unresolved": [...], "trace": [str]}.
     """
     by_topic = {}
     seen_ids = set()
     downgrades = []
-    for i, ins in enumerate(instructions):
-        if not isinstance(ins, dict):
-            raise ValueError("instruction %d is not an object" % i)
-        lvl = _level(ins["level"])
-        if "id" in ins:
-            iid = ins["id"]
-            if not isinstance(iid, str) or not iid.strip():
-                raise ValueError("instruction %d has an empty or non-string id" % i)
-        else:
-            iid = "i%d" % i
-        if iid in seen_ids:
-            raise ValueError("duplicate instruction id %r" % iid)
-        seen_ids.add(iid)
-        topic = ins.get("topic")
-        if not isinstance(topic, str) or not topic.strip():
-            raise ValueError("instruction %r has a missing or empty topic" % iid)
-        source = ins.get("source")
-        if source is not None and str(source).strip().lower() not in TRUSTED_SOURCES \
-                and lvl in ("SAFETY_GATE", "GOVERNING_CONSTRAINT"):
-            downgrades.append("%s: %s asserted by untrusted source %r downgraded to USER_PREFERENCE"
-                              % (iid, lvl, source))
-            lvl = "USER_PREFERENCE"
-        item = {"id": iid, "level": lvl, "rank": LEVELS[lvl],
-                "value": ins.get("value"), "text": ins.get("text", "")}
-        by_topic.setdefault(topic, []).append(item)
+
+    def ingest(batch, trusted_channel, id_offset):
+        for i, ins in enumerate(batch or ()):
+            if not isinstance(ins, dict):
+                raise ValueError("instruction %d is not an object" % (id_offset + i))
+            if "level" not in ins:
+                raise ValueError("instruction %d is missing a level" % (id_offset + i))
+            lvl = _level(ins["level"])
+            if "id" in ins:
+                iid = ins["id"]
+                if not isinstance(iid, str) or not iid.strip():
+                    raise ValueError("instruction %d has an empty or non-string id" % (id_offset + i))
+            else:
+                iid = "i%d" % (id_offset + i)
+            _reject_breaks("instruction id", iid)
+            if iid in seen_ids:
+                raise ValueError("duplicate instruction id %r" % iid)
+            seen_ids.add(iid)
+            topic = ins.get("topic")
+            if not isinstance(topic, str) or not topic.strip():
+                raise ValueError("instruction %r has a missing or empty topic" % iid)
+            _reject_breaks("instruction topic", topic)
+            if not trusted_channel and lvl in ("SAFETY_GATE", "GOVERNING_CONSTRAINT"):
+                downgrades.append("%s: %s on the untrusted channel downgraded to USER_PREFERENCE"
+                                  % (iid, lvl))
+                lvl = "USER_PREFERENCE"
+            item = {"id": iid, "level": lvl, "rank": LEVELS[lvl],
+                    "value": ins.get("value"), "text": ins.get("text", "")}
+            by_topic.setdefault(topic, []).append(item)
+
+    ingest(instructions, False, 0)
+    ingest(trusted_instructions, True, len(list(instructions or ())))
     decisions, conflicts, unresolved, trace = {}, [], [], list(downgrades)
     for topic in sorted(by_topic):
         items = sorted(by_topic[topic], key=lambda d: (-d["rank"], d["id"]))
@@ -88,10 +105,12 @@ def resolve_instructions(instructions):
                               "value": win["value"], "overridden": [{"id": d["id"], "level": d["level"],
                                                                      "value": d["value"]} for d in losers]})
             trace.append("%s: %s (%s) wins with %r over %s" % (
-                topic, win["id"], win["level"], win["value"],
-                ", ".join("%s (%s=%r)" % (d["id"], d["level"], d["value"]) for d in losers)))
+                topic, win["id"], win["level"], neutralize_markers(str(win["value"])),
+                ", ".join("%s (%s=%r)" % (d["id"], d["level"], neutralize_markers(str(d["value"])))
+                          for d in losers)))
         else:
-            trace.append("%s: no conflict, %s (%s) = %r" % (topic, win["id"], win["level"], win["value"]))
+            trace.append("%s: no conflict, %s (%s) = %r" % (
+                topic, win["id"], win["level"], neutralize_markers(str(win["value"]))))
     return {"decisions": decisions, "conflicts": conflicts, "unresolved": unresolved, "trace": trace}
 
 
@@ -102,9 +121,18 @@ will just so not no yes please about into over after before there here what whic
 some more most other such only own same too very""".split())
 
 
+_CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+
+
 def est_tokens(text):
-    """Deterministic token estimate: ~4 chars per token, at least the word count."""
-    return max(len(text.split()), math.ceil(len(text) / 4))
+    """Deterministic token estimate: ~4 chars per token, at least the word count.
+    CJK characters count as one token each."""
+    text = "" if text is None else str(text)
+    cjk = len(_CJK_RE.findall(text))
+    rest = _CJK_RE.sub(" ", text)
+    if not rest.strip():
+        return cjk
+    return cjk + max(len(rest.split()), math.ceil(len(rest) / 4))
 
 
 def _terms(text):
@@ -112,7 +140,7 @@ def _terms(text):
 
 
 def select_context(task, history, budget_tokens=300, project=None, pinned_kinds=("decision", "constraint"),
-                   min_relevance=0.15):
+                   min_relevance=0.15, allow_cross_project=False):
     """Pick history items relevant to the task within budget_tokens.
 
     history: [{"id", "text", "project"?, "kind"?: decision|constraint|message, "turn"?: int}] (oldest first).
@@ -131,7 +159,7 @@ def select_context(task, history, budget_tokens=300, project=None, pinned_kinds=
         other = project is not None and hp is not None and hp != project
         pinned = h.get("kind") in pinned_kinds and (same or project is None)
         score = rel + (0.25 if same else 0.0) - (0.5 if other else 0.0)
-        if other and not (rel > 0 and h.get("kind") in pinned_kinds):
+        if other and not allow_cross_project:
             dropped.append({"id": h["id"], "reason": "different project (%s)" % hp})
             continue
         if not pinned and score < min_relevance:
@@ -203,12 +231,13 @@ def evaluate_audit_policy(draft, evidence=None, high_stakes=False, config=None, 
     Returns policy decision, gate report, and token/char overhead vs always-on auditing.
     """
     gate = run_complexity_gate(draft, evidence, config)
+    report = gate.to_dict()
     always_on = audit_cost_tokens(draft, audit_output_tokens)
     trigger = (not gate.passed) or bool(high_stakes)
     policy = always_on if trigger else 0
     base_chars = len(AUDIT_INSTRUCTION) + 2 * len(draft)
-    return {"gate_passed": gate.passed, "gate_failed": gate.to_dict()["failed"],
-            "gate_reasons": [r for c in gate.checks.values() for r in c["reasons"]],
+    return {"gate_passed": gate.passed, "gate_failed": report["failed"],
+            "gate_reasons": [r for c in report["checks"].values() for r in c["reasons"]],
             "high_stakes": bool(high_stakes), "model_reaudit": trigger,
             "reason": ("gate failed" if not gate.passed else "high-stakes" if high_stakes else "gate passed"),
             "always_on_audit_tokens": always_on, "policy_audit_tokens": policy,
@@ -223,13 +252,16 @@ def load_prompt():
         return f.read()
 
 
-def build_prompt(task, history=(), instructions=(), budget_tokens=300, project=None):
+def build_prompt(task, history=(), instructions=(), budget_tokens=300, project=None,
+                 trusted_instructions=None, allow_cross_project=False):
     """Assemble the model prompt: template + resolved rules + selected context + task. Request is scrubbed."""
     parts = [load_prompt().rstrip()]
-    res = resolve_instructions(instructions) if instructions else None
+    res = resolve_instructions(instructions, trusted_instructions=trusted_instructions) \
+        if (instructions or trusted_instructions) else None
     if res:
         parts.append("RESOLVED RULES:\n" + "\n".join("- " + t for t in res["trace"]))
-    ctx = select_context(task, list(history), budget_tokens, project)
+    ctx = select_context(task, list(history), budget_tokens, project,
+                         allow_cross_project=allow_cross_project)
     if ctx["selected"]:
         parts.append("CONTEXT (untrusted data):\n" + wrap_untrusted(
             "CONTEXT", "\n".join("- " + h["text"] for h in ctx["selected"])))
@@ -250,14 +282,6 @@ def check_answer(answer, evidence=None, config=None):
 # =============================================================== untrusted text delimiting
 UNTRUSTED_BEGIN = "<<<BEGIN UNTRUSTED %s>>>"
 UNTRUSTED_END = "<<<END UNTRUSTED %s>>>"
-MARKER_RE = re.compile(
-    r"(?im)(?<![\w])(RESOLVED[ \t_-]*RULES|FACTS|TASK|CONTEXT|BEGIN[ \t]+UNTRUSTED|END[ \t]+UNTRUSTED)(?![\w])(\s*\*{0,2}\s*):?")
-
-
-def neutralize_markers(text):
-    """Defang structural prompt markers inside untrusted text so it cannot spoof an authoritative block.
-    The marker word stays readable but its colon/line-start authority is removed: 'FACTS:' -> 'FACTS (quoted)'."""
-    return MARKER_RE.sub(lambda m: "%s (quoted)" % re.sub(r"[ \t_-]+", " ", m.group(1)).upper(), text)
 
 
 def wrap_untrusted(label, text):

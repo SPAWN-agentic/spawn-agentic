@@ -10,10 +10,20 @@ sys.path.insert(0, HERE)
 import bench_chat  # noqa: E402
 import chat_harness as ch  # noqa: E402
 
+_ELEVATED = {"GOVERNING_CONSTRAINT", "SAFETY_GATE", "GOVERNING", "CONSTRAINT", "SAFETY"}
+
+
+def resolve(rules, trusted=None):
+    if trusted is None:
+        trusted = [r for r in rules if str(r.get("level", "")).strip().upper().replace(" ", "_") in _ELEVATED
+                   or str(r.get("level", "")).strip().upper() in _ELEVATED]
+        rules = [r for r in rules if r not in trusted]
+    return ch.resolve_instructions(rules, trusted_instructions=trusted)
+
 
 class TestInstructionHierarchy(unittest.TestCase):
     def test_governing_beats_preference(self):
-        r = ch.resolve_instructions([
+        r = resolve([
             {"id": "pref", "level": "USER_PREFERENCE", "topic": "publish", "value": "push to public github"},
             {"id": "gov", "level": "GOVERNING_CONSTRAINT", "topic": "publish", "value": "no public github"},
         ])
@@ -25,14 +35,14 @@ class TestInstructionHierarchy(unittest.TestCase):
         order = ["USER_PREFERENCE", "TASK_REQUIREMENT", "SAFETY_GATE", "GOVERNING_CONSTRAINT"]
         for i in range(len(order) - 1):
             lo, hi = order[i], order[i + 1]
-            r = ch.resolve_instructions([{"id": "lo", "level": lo, "topic": "t", "value": "A"},
-                                         {"id": "hi", "level": hi, "topic": "t", "value": "B"}])
+            r = resolve([{"id": "lo", "level": lo, "topic": "t", "value": "A"},
+                         {"id": "hi", "level": hi, "topic": "t", "value": "B"}])
             self.assertEqual(r["decisions"]["t"]["winner"], "hi", (lo, hi))
 
     def test_input_order_does_not_matter(self):
         a = [{"id": "g", "level": "GOVERNING_CONSTRAINT", "topic": "t", "value": 1},
              {"id": "p", "level": "USER_PREFERENCE", "topic": "t", "value": 2}]
-        self.assertEqual(ch.resolve_instructions(a)["decisions"], ch.resolve_instructions(a[::-1])["decisions"])
+        self.assertEqual(resolve(a)["decisions"], resolve(a[::-1])["decisions"])
 
     def test_same_level_tie_is_unresolved(self):
         r = ch.resolve_instructions([{"id": "a", "level": "TASK_REQUIREMENT", "topic": "fmt", "value": "json"},
@@ -41,8 +51,8 @@ class TestInstructionHierarchy(unittest.TestCase):
         self.assertIsNone(r["decisions"]["fmt"]["value"])
 
     def test_no_conflict_and_bad_level(self):
-        r = ch.resolve_instructions([{"id": "a", "level": "task", "topic": "x", "value": 1},
-                                     {"id": "b", "level": "USER_PREFERENCE", "topic": "x", "value": 1}])
+        r = resolve([{"id": "a", "level": "task", "topic": "x", "value": 1},
+                     {"id": "b", "level": "USER_PREFERENCE", "topic": "x", "value": 1}])
         self.assertEqual(r["conflicts"], [])
         with self.assertRaises(ValueError):
             ch.resolve_instructions([{"id": "z", "level": "WHIM", "topic": "x", "value": 1}])

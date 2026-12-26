@@ -24,6 +24,7 @@ class LiteCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def runner(self, **kw):
+        kw.setdefault("allowed_commands", [PY])
         return lr.LiteRunner(self.root, **kw)
 
 
@@ -36,6 +37,7 @@ class TestSchema(LiteCase):
         self.assertIsNone(lr.parse_output('{"reply": "hi"}')[0])
         self.assertIsNone(lr.parse_output('{"answer": 3}')[0])
         self.assertIsNone(lr.parse_output('{"answer": ')[0])
+        self.assertIsNone(lr.parse_output('{"answer": "hi", "extra": 1}')[0])
 
     def test_plain_text_allowed_unless_json_required(self):
         self.assertEqual(lr.parse_output("plain answer"), ("plain answer", []))
@@ -86,6 +88,12 @@ class TestRepeatErrorStop(LiteCase):
         rec = r.run_command(["rm", "-rf", "app.py"])
         self.assertEqual(rec["exit_code"], 126)
         self.assertTrue(os.path.exists(os.path.join(self.root, "app.py")))
+
+    def test_empty_allowlist_runs_nothing(self):
+        r = lr.LiteRunner(self.root, allowed_commands=[])
+        rec = r.run_command([PY, "-c", "print('should not run')"])
+        self.assertEqual(rec["exit_code"], 126)
+        self.assertIn("not allowlisted", rec["stderr"])
 
 
 class TestPrompt(unittest.TestCase):

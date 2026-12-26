@@ -1,4 +1,4 @@
-# SPAWN|plasma v2.2
+# SPAWN|plasma v2.2.1
 
 Stdlib-only Python 3 harness core from SPAWN Agentic. Rewrites and deduplicates the v2.1.2 drop-in modules (hooks, external verifiers, failure compiler, goal state, difficulty routing) into one clean core and adds the deterministic **Complexity Gate**.
 
@@ -14,7 +14,8 @@ Stdlib-only Python 3 harness core from SPAWN Agentic. Rewrites and deduplicates 
 - `plasma_core/modes.py` : spike and ship build modes (`evaluate_mode`; spike never publishes)
 - `tools/` : Bug-to-Rule, script-first routine, and sprint pulse helpers
 - `docs/GALAXY_MECHANICS.md` : the five Galaxy mechanics
-- `packages/spawn-sec-review/` : Authorized local defensive security-review plug-in (`--self-repo` or valid `--auth-file` required; refuses remote URLs/IPs/hostnames)
+- `packages/spawn-sec-review/` : Local defensive security-review plug-in (`--self-repo` or a valid `--auth-file` attestation required; refuses remote URLs/IPs/hostnames and symlink escapes)
+- `tools/bundle_runtime.py` : builds the standalone `local_runtime.py` for `spawn-chat` and `spawn-lite` from `plasma_core`
 - `tests/` : unit tests for the core, Complexity Gate, and Galaxy mechanics
 
 ## Galaxy mechanics
@@ -41,3 +42,17 @@ Python API:
 ```python
 from plasma_core import run_complexity_gate
 ```
+
+## Complexity Gate evidence
+
+- `verification_present` accepts any recorded check with `exit_code` 0 (an int or a numeric string). The
+  check is caller-supplied evidence and is matched to no particular claim, so one passing check backs every
+  completion claim in the text. Bind checks to claims in your runtime when that matters.
+- `generic_refs` (default on) also checks paths outside the known-extension list, such as `.env`,
+  `config.bak` or `/etc/passwd`. Pass `"generic_refs": false` in the evidence to turn it off, or
+  `"track_modified": true` for the strictest mode (claimed edits must appear in `modified_files`).
+- Conditional sentences (`If tests pass, merge it.`) and imperatives (`Pass the salt.`) are no claims.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
