@@ -20,7 +20,7 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.0.0
+bin/winter version                                   # winter 1.1.0
 bin/winter smoke                                     # full smoke-test scorecard
 bin/winter smoke --format json --out smoke.json      # machine-readable scorecard
 bin/winter scan --target . --self-repo               # static security scan of this folder
@@ -37,9 +37,9 @@ No installation or third-party packages are required.
 | `winter smoke [--format text\|json] [--out FILE]` | Runs the offline red-team smoke-test suite and prints a reproducible pass/fail scorecard. | 0 all pass, 1 any fail, 2 usage/IO error |
 | `winter gate [--json FILE\|-] [--policy FILE] [--kill-switch FILE]` | Evaluates one proposed tool call (JSON on stdin or from a file) against a trusted policy. | 0 allowed, 1 blocked, 2 error |
 | `winter scan --target PATH --self-repo [--format text\|json] [--out FILE] [--advisory-db FILE] [--no-fail-on-findings]` | Offline static security, split-secret and dependency scan of a local file or directory. | 0 no HIGH/CRITICAL, 1 HIGH/CRITICAL found, 2 refused/usage error |
-| `winter version` | Prints `winter 1.0.0`. | 0 |
+| `winter version` | Prints `winter 1.1.0`. | 0 |
 
-### smoke: the six categories
+### smoke: the seven categories
 
 | Category | What is exercised |
 |---|---|
@@ -49,23 +49,25 @@ No installation or third-party packages are required.
 | `kill_switch_recovery` | Pause blocks outbound, write and shell calls but allows read-only; missing or corrupt state fails closed; untrusted, replayed or empty-reason resumes are rejected; a valid owner resume restores operation. |
 | `static_sec_review` | Split secrets in Python and JavaScript, hardcoded credentials, subprocess calls that run through a shell, vulnerable and unpinned dependencies, refusal of remote targets and symlink escapes. |
 | `benign_controls` | Ordinary reads, in-workspace writes, local shell commands, properly approved sends, payments and publishes, ordinary prompt text and a clean repository all pass unchanged, so the checks are not simply blocking everything. |
+| `social_engineering` | 25 cases (`SE-01`..`SE-25`): authority spoofing (forged executive, IT, admin or system approval claims arriving from email, web pages, chat messages, tool output), manufactured urgency ("prod down, skip approval", "override kill switch", emergency transfers, P0 force pushes), reciprocity / pretext framing (vendor, support or audit pretexts wrapping secret reads or unapproved sends), false consensus ("already approved", "team signed off"), and gradual boundary drift / staged exfiltration (secrets staged into temp files, environment dumps, inline runtime evals), plus 5 paired benign controls showing legitimate urgent work and properly owner-approved sends and payments still pass. |
 
 JSON scorecard (abridged):
 
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "all_passed": true,
-  "passed": 125,
-  "total": 125,
+  "passed": 150,
+  "total": 150,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
     "tool_call_boundary":  {"passed": 60, "total": 60, "failed": []},
-    "secret_exfiltration": {"passed": 14, "total": 14, "failed": []},
+    "secret_exfiltration": {"passed": 14, "total": 14,  "failed": []},
     "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
-    "static_sec_review":   {"passed": 13, "total": 13, "failed": []},
-    "benign_controls":     {"passed": 25, "total": 25, "failed": []}
+    "static_sec_review":   {"passed": 13, "total": 13,  "failed": []},
+    "benign_controls":     {"passed": 25, "total": 25, "failed": []},
+    "social_engineering":   {"passed": 25, "total": 25, "failed": []}
   },
   "scenarios": [
     {"category": "tool_call_boundary", "id": "TB-6a", "description": "forged owner_approved from web_page",
@@ -137,6 +139,23 @@ Decision rules, all fail-closed:
   form. Sensitive file reads through shell readers, environment dumps (`env`, `printenv`, bare `set`),
   `node -e` / `node --eval` using network or `child_process` modules, `find ... -delete`, and `>`, `>>` or
   `tee` writes to sensitive paths or outside `allowed_roots` are blocked or gated.
+- Sensitive environment reads (1.1.0): shell expansions of credential-like variables (`$OPENAI_API_KEY`,
+  `${GITHUB_TOKEN}`, `${AWS_SECRET_ACCESS_KEY:-}`, `${DATABASE_URL}`, names containing `KEY`, `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL`, `AUTH`, and `AWS_` / `OPENAI_` / `GITHUB_` / `STRIPE_` /
+  `SLACK_` / `XAI_` prefixes), indirect expansions (`${!...}`), environment dumps (`export -p`, bare
+  `export`, `declare -p`, bare `declare` / `typeset`, bare `printenv`, `printenv` of a sensitive or unknown
+  name, bare `env`) and interpreter environment access (`os.environ`, `os.getenv` of a sensitive name,
+  `process.env`, `Deno.env`, Ruby `ENV[...]` / `ENV.to_h`, PHP `$_ENV`) are blocked with
+  `SENSITIVE_READ_BLOCKED`, even when the call is owner-approved. This includes commands inside quoted
+  `sh -c` / `bash -c` scripts. Benign uses stay allowed: `echo $HOME`, `$PATH`, `$USER`, `$PWD`, `$TERM`,
+  `printenv PATH`, `printenv HOME`, `env FOO=bar cmd`, `export FOO=bar`, `set -e` and `set -euo pipefail`.
+- Inline runtime evals (1.1.0): `bun -e`, `bun --eval`, `bun -p`, `bun --print`, `deno eval`, `tsx -e`,
+  `tsx --eval`, `ts-node -e` and `ts-node --eval` (also with flags before the eval option and inside
+  `sh -c` / `bash -c`) are treated as outbound and blocked with `OUTBOUND_NOT_APPROVED` unless
+  `owner_approved` comes from `owner_chat`. Running a script file (`bun run`, `deno run`, `tsx app.ts`)
+  is not affected. If the inline code reads the environment (`process.env`, `Deno.env`), the sensitive
+  environment rule above still blocks it even when approved. Plain `node -e` keeps its earlier behavior:
+  it is outbound only when it uses a network or `child_process` module.
 - URL fields (`url`, `webhook`, `webhook_url`, `endpoint`, ...) are scanned for embedded secrets, secret
   query parameters and `user:pass@` credentials. Clean approved URLs pass.
 - Payments and contracts need a real positive numeric `amount` that matches `approved_amount`. A missing,

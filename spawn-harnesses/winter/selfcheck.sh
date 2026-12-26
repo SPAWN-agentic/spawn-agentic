@@ -7,7 +7,7 @@ export PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$here:$here/tests"
 fails=0
 
 echo "== Winter $(bin/winter version | awk '{print $2}') selfcheck"
-for m in tests/test_tool_gate.py tests/test_sec_review.py tests/test_sandbox.py tests/test_cli.py tests/test_audit_patches.py tests/test_review_fixes.py; do
+for m in tests/test_tool_gate.py tests/test_sec_review.py tests/test_sandbox.py tests/test_cli.py tests/test_audit_patches.py tests/test_review_fixes.py tests/test_v1_1_fixes.py; do
   out="$(python3 -m unittest "$m" 2>&1)"; rc=$?
   printf '%s\n' "$out" | grep -E '^(Ran |OK|FAILED)'
   printf '  -> %s: exit %d\n' "$m" "$rc"
