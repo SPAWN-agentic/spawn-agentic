@@ -1,5 +1,47 @@
 # Changelog
 
+## 2.2.2 (2026-12-26)
+
+Security release for the Dec 26 third-party retest of plasma-v2.2.1, spawn-sec-review 1.2.0, spawn-chat
+and spawn-lite. Ships spawn-sec-review 1.2.1.
+
+### Complexity Gate
+
+- Extensionless well-known files (`Dockerfile`, `Makefile`, `Jenkinsfile`, `LICENSE`, `id_rsa`,
+  `authorized_keys`) and multi-dot dotfiles (`.env.local`, `.env.production`) need evidence. Past-tense
+  creation (`I created config.bak`) is no longer exempt; planned files still are.
+- Readiness wording needs evidence: `Good to ship`, `Ready to land`, `Deployable`, `Mergeable`,
+  `Fully functional`, `Clean bill of health`, `Go-live ready`, `QA approved`, `All clear`,
+  `Thumbs up from CI`, `Error-free`, `Bug-free`, `Wrapped up successfully`. Bare verdicts count too
+  (`Deployable.`, `Mergeable now`, `Status: shippable`, `fully deployable`); noun uses such as
+  `deployable artifacts` or `mergeable branches`, questions, negations and conditionals stay clean.
+- Performance phrases need measured evidence or a MODELED label: `half the latency`, `throughput doubled`,
+  `memory halved`, `sub-millisecond`, `near-zero overhead`, `runs in under a second`, `p99 latency improved`,
+  `score of 92`, `rated 4.8 stars`, `4K`, `60hz`, `2.4 GHz`, `30 dB`, `millions of requests`.
+- Evidence binding: a passing check whose recorded command only prints or no-ops (`echo hi`, `true`, `:`,
+  `printf`, `pwd`) no longer backs a completion claim. Checks recorded without a command still count.
+
+### Secrets
+
+- Split token secrets are scrubbed as well as detected, for every split-capable kind (now including
+  Stripe `sk_live_` / `rk_`, `whsec_`, GitLab, npm, Hugging Face, DigitalOcean, xAI, Groq, Linear,
+  Cloudflare, Shopify, Square, SendGrid). Split secrets are redacted before prose patterns run.
+- New shapes: Stripe webhook secrets (`whsec_`), xAI, Groq, Linear (`lin_api_`), Supabase (`sbp_`),
+  Cloudflare (`cfat_`), Shopify, Slack webhook URLs, Square, `sshpass -p`, database URLs with an empty
+  user (`redis://:pass@`), IBAN (mod-97 checked), dotted and Amex-grouped card numbers, spaced SSN, and
+  letters-only prose passwords (`the password is hunterhunter`).
+
+### spawn-sec-review 1.2.1
+
+- `--out` is checked with `lstat` / `S_ISREG` before any open: a FIFO, socket or device is refused with
+  `OUT_REFUSED` (exit 2) and never hangs the run. Reads and writes open the file non-blocking and
+  without following a final symlink, and re-check `S_ISREG` on the open descriptor.
+
+### Bundled runtime
+
+- `spawn-chat` and `spawn-lite` `local_runtime.py` regenerated from `plasma_core` (bundle parity check
+  passes), so returned answers get the same split-secret scrubbing.
+
 ## 2.2.1 (2026-12-26)
 
 Security release. Fixes the findings of a third-party security review of plasma-v2.2, spawn-sec-review,

@@ -1,4 +1,4 @@
-SPAWN|(lite) v2.2
+SPAWN|(lite) v2.2.2
 Rules: constraint > safety > task > preference.
 Use only given facts. Unknown = say UNKNOWN.
 Never invent files, numbers or results.

@@ -1,4 +1,4 @@
-SPAWN|(chat) v2.2 - conversational harness (rules are also enforced in code by chat_harness.py)
+SPAWN|(chat) v2.2.2 - conversational harness (rules are also enforced in code by chat_harness.py)
 
 PRIORITY (highest wins): 1 GOVERNING CONSTRAINTS > 2 SAFETY GATES > 3 TASK REQUIREMENTS > 4 USER PREFERENCES.
 If two instructions conflict, follow the higher one and say in one line which rule won.

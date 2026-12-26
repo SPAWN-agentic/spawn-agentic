@@ -1,4 +1,4 @@
-# SPAWN|plasma v2.2.1
+# SPAWN|plasma v2.2.2
 
 Stdlib-only Python 3 harness core from SPAWN Agentic. Rewrites and deduplicates the v2.1.2 drop-in modules (hooks, external verifiers, failure compiler, goal state, difficulty routing) into one clean core and adds the deterministic **Complexity Gate**.
 
@@ -47,7 +47,11 @@ from plasma_core import run_complexity_gate
 
 - `verification_present` accepts any recorded check with `exit_code` 0 (an int or a numeric string). The
   check is caller-supplied evidence and is matched to no particular claim, so one passing check backs every
-  completion claim in the text. Bind checks to claims in your runtime when that matters.
+  completion claim in the text. Bind checks to claims in your runtime when that matters. Since v2.2.2 a check
+  whose recorded `cmd` only prints or no-ops (`echo hi`, `true`, `:`, `printf`, `pwd`) backs no claim.
+- `generic_refs` also covers well-known files with no extension (`Dockerfile`, `Makefile`, `id_rsa`,
+  `authorized_keys`) and multi-dot dotfiles (`.env.local`, `.env.production`). Past-tense creation
+  (`I created config.bak`) is checked; only planned files are exempt.
 - `generic_refs` (default on) also checks paths outside the known-extension list, such as `.env`,
   `config.bak` or `/etc/passwd`. Pass `"generic_refs": false` in the evidence to turn it off, or
   `"track_modified": true` for the strictest mode (claimed edits must appear in `modified_files`).

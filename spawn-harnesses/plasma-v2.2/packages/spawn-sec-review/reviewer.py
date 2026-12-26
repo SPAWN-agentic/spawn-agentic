@@ -21,7 +21,7 @@ from plasma_core.guards import PathGuard, scrub  # noqa: E402
 from plasma_core.hooks import pre_output  # noqa: E402
 
 TOOL = "spawn-sec-review"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 SCHEMA_VERSION = "1.1"
 
 

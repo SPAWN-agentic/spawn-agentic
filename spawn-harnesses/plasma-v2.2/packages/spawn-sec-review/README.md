@@ -104,8 +104,11 @@ kind, file, line and a redacted preview such as `sk-...[REDACTED]`; the reconstr
 - `--format text|json` (default `text`, unchanged output).
 - `--out <path>` writes the formatted report to a new file (parent directories are created), or replaces an
   earlier report from this tool, and keeps the same exit code. The report is still printed to stdout. A
-  symlink, a directory, a denied path, a path inside the reviewed target, or any other existing file is
-  refused with `OUT_REFUSED`, exit 2. An unwritable path gives `OUT_UNWRITABLE`, exit 2.
+  symlink, a directory, a FIFO, socket or device (1.2.1: checked with `lstat` and `S_ISREG`, and the file is
+  opened non-blocking, so a FIFO never hangs the run), a denied path, a path inside the reviewed target, or
+  any other existing file is refused with `OUT_REFUSED`, exit 2. An unwritable path gives `OUT_UNWRITABLE`,
+  exit 2. Known limits: a symlinked parent directory of a new report file is followed, and an existing file
+  that starts with this tool's report header is treated as an earlier report and replaced.
 - JSON keeps all legacy fields (`tool`, `version`, `scope`, `counts`, `summary` text, `gate`, `exit_code`)
   and adds `schema_version`, `target`, `summary_stats` (`total`, `by_severity`, `passed`), and
   `dependencies`. `passed` is true when the exit code is 0. Each finding has `rule_id`, `severity`,

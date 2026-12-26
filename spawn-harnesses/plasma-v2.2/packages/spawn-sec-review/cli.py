@@ -7,6 +7,7 @@ Exit: 0 clean (no HIGH/CRITICAL, or --no-fail-on-findings), 1 HIGH/CRITICAL find
 import argparse
 import json
 import os
+import stat
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,8 +26,14 @@ class Parser(argparse.ArgumentParser):
 
 
 def _is_prior_report(path):
+    # v1.2.1: only a regular file is ever opened (a FIFO or device would block or misbehave)
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return False
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return False
             body = f.read(4 * 1024 * 1024)
     except OSError:
         return False
@@ -44,6 +51,16 @@ def check_out_path(out, res=None):
     full = os.path.abspath(out)
     if os.path.islink(full):
         return "OUT_REFUSED", "--out path is a symlink"
+    try:
+        st = os.lstat(full)
+    except (FileNotFoundError, NotADirectoryError):
+        st = None
+    except OSError:
+        return "OUT_REFUSED", "--out path cannot be inspected"
+    if st is not None and stat.S_ISDIR(st.st_mode):
+        return "OUT_REFUSED", "--out path is a directory"
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        return "OUT_REFUSED", "--out path is not a regular file (FIFO, socket or device)"
     real = os.path.realpath(full)
     low = real.replace("\\", "/").lower()
     if any(m.lower() in low for m in DEFAULT_DENY):
@@ -92,7 +109,12 @@ def main(argv=None):
         try:
             parent = os.path.dirname(os.path.abspath(a.out))
             os.makedirs(parent, exist_ok=True)
-            with open(a.out, "w", encoding="utf-8") as f:
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(a.out, flags, 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise IsADirectoryError("not a regular file")
+                f.truncate(0)
                 f.write(text)
         except OSError as e:
             json.dump({"tool": reviewer.TOOL, "refused": True, "code": "OUT_UNWRITABLE",
