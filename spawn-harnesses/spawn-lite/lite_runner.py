@@ -1,4 +1,4 @@
-"""SPAWN|(lite) v2.2.1 ultra-light harness: hard-code Python wrapper around a small/weak model.
+"""SPAWN|(lite) v2.2.2 ultra-light harness: hard-code Python wrapper around a small/weak model.
 
 The model only writes text (optionally a JSON object {"answer": ...}). Everything else is deterministic
 stdlib Python in this package: schema validation, command execution with evidence capture, repeat-error

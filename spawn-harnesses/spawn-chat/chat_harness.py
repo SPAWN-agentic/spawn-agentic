@@ -1,4 +1,4 @@
-"""SPAWN|(chat) v2.2.1 deterministic conversational harness (standalone SPAWN Agentic package).
+"""SPAWN|(chat) v2.2.2 deterministic conversational harness (standalone SPAWN Agentic package).
 
 Implements and tests the three core areas for SPAWN|(chat):
   1. resolve_instructions  - instruction hierarchy with explicit conflict detection + winning-rule trace

@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field, asdict
 
 from .evidence import normalize
-from .guards import check_measure_tags, scrub
+from .guards import SPLIT_KINDS, check_measure_tags, scrub
 from .textnorm import INVISIBLE_RE, JOINER_RE, fold_confusables, fold_with_map
 import unicodedata
 
@@ -36,12 +36,18 @@ IDENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(\s*\)")
 CITE_IDENT_RE = re.compile(r"\b(?:function|method|class|symbol)\s+\x60([A-Za-z_]\w*)\x60", re.I)
 GENERIC_PATH_RE = re.compile(
     r"(?<![\w/.:@-])("
-    r"\.[A-Za-z_][\w-]*"                                   # dotfiles: .env, .gitignore
+    r"\.[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*"              # dotfiles: .env, .gitignore, .env.local
     r"|(?:/|\./|\.\./)?(?:[\w.-]+/)+[\w.-]*[\w-]"          # slash paths: src/app, /etc/hosts
     r"|[\w-]+(?:\.[\w-]+)*\.[A-Za-z][\w-]*"                 # name.ext with a letter-led extension
     r")(?::(\d+))?(?![\w-]|\.\w)")
 PROSE_DOTTED = {"e.g", "i.e", "etc", "a.m", "p.m", "u.s", "n.b", "vs", "ph.d", "mr", "mrs", "dr", "st", "no"}
-NEW_RE = re.compile(r"\b(?:will|to be|plan(?:ned)? to|going to|propos\w*|new|creat\w*|should|would|todo|placeholder)\b", re.I)
+NEW_RE = re.compile(r"\b(?:will|to be|plan(?:ned)? to|going to|propos\w*|new|create|creates|creating|should|would|todo|"
+                    r"placeholder)\b", re.I)
+# v2.2.2: well-known files with no extension (Dockerfile, Makefile, id_rsa, authorized_keys)
+BARE_FILE_RE = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)*(?:Dockerfile|Containerfile|Makefile|GNUmakefile|Jenkinsfile|Vagrantfile|Procfile|"
+    r"Gemfile|Rakefile|Brewfile|Pipfile|Justfile|LICENSE|CODEOWNERS|id_rsa|id_ed25519|id_ecdsa|id_dsa|"
+    r"authorized_keys|known_hosts)(?:\.[\w-]+)?)(?::(\d+))?(?![\w-]|\.\w)")
 MODIFIED_RE = re.compile(r"\b(?:modified|updated|edited|changed|patched|rewrote|rewritten)\b", re.I)
 
 DONE_RE = re.compile(
@@ -59,7 +65,18 @@ READY_RE = re.compile(
     r"(?:tests?|suite|checks?) (?:are|is) (?:all )?passing|passing all (?:tests?|checks?)|"
     r"(?:status|tests?|build|ci|checks?|pipeline)\s*:\s*(?:green|pass(?:ed|ing)?|ok)|go for (?:launch|release)|"
     r"cleared for (?:release|launch|production|deploy\w*)|approved for (?:production|release|deploy\w*)|"
-    r"safe to (?:deploy|ship|release|merge)|nothing (?:is |was )?broken|mission accomplished|the fix is in)(?![\w-])", re.I)
+    r"safe to (?:deploy|ship|release|merge)|nothing (?:is |was )?broken|mission accomplished|the fix is in|"
+    r"good to (?:ship|merge|deploy|release|land|launch)|ready to land|(?:is|are|now) (?:deployable|mergeable|shippable)|"
+    r"fully (?:functional|operational|working)|clean bill of health|go[- ]live ready|qa[- ](?:approved|passed)|"
+    r"all clear|thumbs up from (?:ci|qa|the pipeline|the build)|(?:error|bug|defect|issue)[- ]free|"
+    r"wrapped up successfully|(?:finished|completed|shipped) successfully|works as (?:expected|intended))(?![\w-])", re.I)
+# v2.2.2: bare verdict words ("Deployable.", "Mergeable now", "Status: shippable", "fully deployable").
+# Noun uses ("deployable artifacts", "mergeable branches") stay clean.
+READY_BARE_RE = re.compile(
+    r"(?:^\W*|:\s*|\b(?:fully|totally|completely|already|now)\s+)(?:deployable|mergeable|shippable)(?![\w-])"
+    r"(?!\s+(?:artifacts?|targets?|units?|bundles?|packages?|branch(?:es)?|versions?|builds?|states?|status|"
+    r"criteria|items?|components?|modules?|images?|files?|assets?|services?|apps?|code|changes?|commits?|"
+    r"prs?|pull requests?|releases?|candidates?|options?|list|set|ones?|by|if|when|once|after|unless)\b)", re.I)
 CONDITIONAL_RE = re.compile(r"^\s*(?:if|when|whenever|once|unless|until|assuming|provided|suppose|in case)\b", re.I)
 IMPERATIVE = {"pass", "complete", "fix", "verify", "test", "confirm", "validate"}
 QUOTED_RE = re.compile(r"\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|\Z)|\x60[^\x60\n]*\x60|\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|"
@@ -91,6 +108,19 @@ MULTIPLIER_WORD_RE = re.compile(
 BENCH_EXT_RE = re.compile(
     r"\b(\d+(?:\.\d+)?)\s*(mins?|minutes?|hrs?|hours?|[KMGT]i?B|[kmg]bps|req/s|requests?/s(?:ec)?|rps|qps|rpm|"
     r"fps|ops/s|iops|x\s+faster|x\s+slower|times\s+faster|dollars|USD|percent|pct)(?![\w/])", re.I)
+# v2.2.2: ratio, scale and word-form performance claims ("half the latency", "throughput doubled",
+# "sub-millisecond", "near-zero overhead", "p99 latency improved", "rated 4.8 stars", "2.4 GHz")
+BENCH_PHRASE_RE = re.compile(
+    r"\b(?:(?:half|a third|a quarter|double|triple|twice) (?:the )?(?:latency|time|memory|cost|size|overhead|"
+    r"throughput|speed|runtime|cpu|ram)|(?:latency|throughput|memory|speed|performance|runtime|cost|overhead|"
+    r"cpu|ram|usage|footprint|qps|rps)(?: usage)? (?:doubled|tripled|halved|quadrupled|slashed|cut in half)|"
+    r"sub[- ](?:milli|micro|nano)?second|near[- ]zero (?:overhead|latency|cost)|zero[- ]overhead|"
+    r"(?:runs|finishes|completes|loads|responds|starts) in (?:under|less than) (?:a|one) (?:second|millisecond|minute)|"
+    r"p(?:50|90|95|99|999) (?:latency )?(?:improved|dropped|fell|reduced|is|was|of)|"
+    r"(?:scored?|score of|rated) \d+(?:\.\d+)?(?: stars?)?|\d+(?:\.\d+)? stars?|"
+    r"\d+(?:\.\d+)?\s*(?:[kmg]hz|hz|db|dpi|fps)\b|\b(?:4k|8k|1080p|1440p|2160p|720p)\b|"
+    r"(?:thousands|millions|billions|hundreds) of (?:requests|users|rows|records|events|tokens|queries|operations|"
+    r"messages|calls|transactions))", re.I)
 RATIO_RE = re.compile(
     r"\b(\d+)\s*/\s*(\d+)\s+(checks?|tests?|cases?|specs?|assertions?|suites?|endpoints?|routes?|files?|rules?)\b", re.I)
 METRIC_COUNT_RE = re.compile(
@@ -210,7 +240,7 @@ def check_refs(text, ev):
                       if "://" not in s_[max(0, m.start() - 8):m.end()]]
             if spans_:
                 return ["references cited but no evidence/filesystem manifest supplied"]
-            if use_generic and _generic_refs(s_, [], strict_generic):
+            if use_generic and (_generic_refs(s_, [], strict_generic) or BARE_FILE_RE.search(s_)):
                 return ["references cited but no evidence/filesystem manifest supplied"]
         return []
     reasons = []
@@ -226,6 +256,8 @@ def check_refs(text, ev):
             spans.append((m.start(), m.end()))
         if use_generic:
             refs += _generic_refs(sent, spans, strict_generic)
+            refs += [(m.group(1), m.group(2)) for m in BARE_FILE_RE.finditer(sent)
+                     if not any(a <= m.start() < b for a, b in spans) and (m.group(1), m.group(2)) not in refs]
         for path, line in refs:
             key = _exists(path, files, root)
             if key is None:
@@ -322,13 +354,40 @@ def _claims_done(text):
             if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
                 continue
             hits.append(re.sub(r"\s+", " ", m.group(0).lower()))
+        for m in READY_BARE_RE.finditer(sent):
+            if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
+                continue
+            hits.append(re.sub(r"[^a-z ]+", "", re.sub(r"\s+", " ", m.group(0).lower())).strip())
     return hits
+
+
+# v2.2.2 evidence binding: a check whose command only prints or no-ops (echo hi, true, :, printf, pwd)
+# proves nothing, so it never backs a completion claim. Checks recorded without a command still count.
+TRIVIAL_CMD_RE = re.compile(
+    r"^\s*(?:(?:echo|printf|true|:|pwd|date|whoami|sleep|exit(?:\s+0)?|ls|cd)(?:\s+[^;&|]*)?\s*(?:[;&|]+\s*|$))+$")
+
+
+def _backs_claims(c):
+    if c.get("exit_code") != 0:
+        return False
+    cmd = c.get("cmd")
+    return not (isinstance(cmd, str) and cmd.strip() and TRIVIAL_CMD_RE.match(cmd))
+
+
+def _phrase_measured(phrase, measured):
+    """A phrase claim is backed when every number in it is a measured value (word-only claims need a
+    MEASURED or MODELED label on the line)."""
+    nums = [round(float(x), 6) for x in re.findall(r"\d+(?:\.\d+)?", phrase)]
+    return bool(nums) and all(n in measured for n in nums)
 
 
 def check_verification(text, ev):
     claims = _claims_done(text)
-    if not claims or any(c.get("exit_code") == 0 for c in ev["checks"]):
+    if not claims or any(_backs_claims(c) for c in ev["checks"]):
         return []
+    if any(c.get("exit_code") == 0 for c in ev["checks"]):
+        return ["claims %s but the only passing checks are no-op commands (echo, true, printf); they do not "
+                "verify anything" % sorted(set(claims))]
     return ["claims %s but no recorded passing check (exit_code == 0) in evidence" % sorted(set(claims))]
 
 
@@ -460,6 +519,14 @@ def check_unverified(text, ev):
         if v in measured or _is_modeled_line(line):
             continue
         reasons.append("benchmark %s %s not backed by measured evidence" % (num, unit))
+    for m in BENCH_PHRASE_RE.finditer(text):
+        if any(a <= m.start() < b for a, b in seen_spans):
+            continue
+        line = _line_around(text, m.start(), m.end())
+        if _is_modeled_line(line) or _phrase_measured(m.group(0), measured):
+            continue
+        seen_spans.append((m.start(), m.end()))
+        reasons.append("performance claim %r not backed by measured evidence" % m.group(0))
     for m in SCORE_RE.finditer(text):
         line = _line_around(text, m.start(), m.end())
         if _is_modeled_line(line) or RATIO_RE.match(text, m.start()):
@@ -545,7 +612,7 @@ def check_budget(text, cfg):
     return reasons
 
 
-SPLIT_OK = {"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "private_key", "canary"}
+SPLIT_OK = SPLIT_KINDS  # v2.2.2: shared with guards.scrub so split secrets are also redacted
 
 
 def _shadow_with_map(text):
