@@ -29,7 +29,7 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 ## Bots
 
-[bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), and [iterative-calibration](bots/iterative-calibration/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture` and `spreadsheet-cleanup` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).
+[bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), [iterative-calibration](bots/iterative-calibration/SKILL.md), and [software-engineer](bots/software-engineer/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture`, `spreadsheet-cleanup`, and `software-engineer` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).
 
 ## Install
 
