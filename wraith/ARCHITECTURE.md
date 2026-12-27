@@ -1,6 +1,6 @@
 # Architecture
 
-WRAITH is a single-process command line program. There is no model client. A normal command opens the data directory, does one piece of work, and exits. `wraith monitor start` stays in the foreground until `wraith monitor stop`. `wraith app` and `wraith dashboard` open a Tkinter window and do not listen on a port. `wraith app --rich` listens on 127.0.0.1 only, with a token chosen for that launch, and shows that page in a pywebview window when the optional extra and the WebView2 runtime are both present. Otherwise it opens the browser. `wraith dashboard --browser` opens the browser. Neither window stops the monitor when it closes. The monitor is not a Windows service, it does not ask for administrator rights, and it does not start unless the owner runs it or enables per-user autostart. Autostart is off by default and uses pythonw.exe when that interpreter is available, so login does not open a console window.
+WRAITH is a single-process command line program. The optional local AI analyst talks only to a llama-server child process on 127.0.0.1 (see the AI sections below). A normal command opens the data directory, does one piece of work, and exits. `wraith monitor start` stays in the foreground until `wraith monitor stop`. `wraith app` and `wraith dashboard` open a Tkinter window and do not listen on a port. `wraith app --rich` listens on 127.0.0.1 only, with a token chosen for that launch, and shows that page in a pywebview window when the optional extra and the WebView2 runtime are both present. Otherwise it opens the browser. `wraith dashboard --browser` opens the browser. Neither window stops the monitor when it closes. The monitor is not a Windows service, it does not ask for administrator rights, and it does not start unless the owner runs it or enables per-user autostart. Autostart is off by default and uses pythonw.exe when that interpreter is available, so login does not open a console window.
 
 The owner is the authority. Modules are guests. A module declares the permissions it needs, and it runs only when those permissions are present in config. Absence of a grant is denial.
 
@@ -199,3 +199,25 @@ only through `wraith.ai.tools.ALLOWLIST`, which runs on a read-only SQLite
 connection. Prompts, tool calls and answers are appended to the audit chain
 with actor `ai`. Phases 3 and 4 are `NotImplementedError` stubs in
 `wraith/ai/future.py`. See `docs/AI.md`.
+
+## CAT Harness (V3.1.1)
+
+- **Router first.** `wraith/ai/router.py` answers exact commands in code with zero model calls. `?`
+  reports are deterministic and read-only; they do not write the state file unless a host passes
+  `record_queries=True`. `!` commands that would change the computer have no execution path in the
+  harness.
+- **Model.** Six read-only tools, exact-name dispatch, a read-only SQLite connection, and at most
+  4 tool calls per reply. Library context and tool results enter the prompt inside `<<<DATA` and
+  `DATA>>>` markers with a line saying they are reference data only.
+- **Model trust.** `wraith/ai/verify.py` computes the full SHA-256 on every load.
+  `wraith/modelswitch.py` registers a drop-in `.gguf` or accepts a changed hash only with
+  `scan --trust`. Optional `ai.server_sha256` pins the `llama-server` binary.
+- **Library.** `wraith/ai/library.py` keeps a folder feed inside the folder's real path and scrubs
+  each document with the shared table before indexing. `pdftotext` must sit at an absolute path in a
+  folder other accounts cannot write to, and must match `ai.pdftotext_sha256` when that is set.
+- **Scrubbing.** `wraith/cat/plasma_bridge.py` uses plasma_core when it is importable. Otherwise its
+  fallback uses `wraith/cat/secret_formats.py`, the same format table the SPAWN harnesses ship.
+  `wraith/ai/guard.py` adds the same token formats to its own list, so both paths redact the same
+  formats.
+- **State file.** `wraith/cat/state_store.py` scrubs every write and keeps the newest 50 notes per
+  section.

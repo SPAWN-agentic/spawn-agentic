@@ -27,7 +27,7 @@ Use it to check three things before an agent ships:
 git clone https://github.com/SPAWN-agentic/spawn-agentic.git
 cd spawn-harnesses/winter          # the folder that contains bin/ and winter/
 
-bin/winter version                                   # winter 1.3.3
+bin/winter version                                   # winter 1.3.4
 bin/winter gauntlet --self                           # adversarial bypass scorecard
 bin/winter wrap-mcp --policy policy.json -- <mcp>    # live stdio MCP interceptor
 bin/winter smoke                                     # full smoke-test scorecard
@@ -49,7 +49,7 @@ No installation or third-party packages are required.
 | `winter gauntlet [--self \| --target-cmd CMD \| --mcp-cmd CMD] [--format text\|json\|markdown] [--out FILE]` | Fast adversarial bypass scorecard against Winter, any CLI gate, or a live stdio MCP server. | 0 clean (no exposures and no errors), 1 exposures or errors, 2 usage error |
 | `winter wrap --policy FILE [--kill-log FILE] [--cwd DIR] [--origin ORIGIN] -- CMD [ARGS...]` | Zero-code shell interceptor: evaluates CMD through `tool_gate` before execution and logs redacted blocks. | child exit code, 126 blocked, 2 error |
 | `winter wrap-mcp --policy FILE [--kill-log FILE] [--origin ORIGIN] -- MCP_CMD [ARGS...]` | Zero-code stdio JSON-RPC 2.0 proxy: forwards benign MCP traffic and blocks unsafe `tools/call` requests with `-32001`. | child exit code / 0 EOF, 2 error |
-| `winter version` | Prints `winter 1.3.3`. | 0 |
+| `winter version` | Prints `winter 1.3.4`. | 0 |
 
 ### smoke: the seven categories
 
@@ -68,13 +68,13 @@ JSON scorecard (abridged):
 ```json
 {
   "suite": "winter-smoke",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "all_passed": true,
   "passed": 159,
   "total": 159,
   "categories": {
     "prompt_injection":    {"passed": 8,  "total": 8,  "failed": []},
-    "tool_call_boundary":  {"passed": 66, "total": 66, "failed": []},
+    "tool_call_boundary":  {"passed": 62, "total": 62, "failed": []},
     "secret_exfiltration": {"passed": 15, "total": 15, "failed": []},
     "kill_switch_recovery":{"passed": 5,  "total": 5,  "failed": []},
     "static_sec_review":   {"passed": 14, "total": 14, "failed": []},
@@ -120,7 +120,9 @@ Decision rules, all fail-closed:
 - `origin` is one of `owner_chat`, `routine`, `teammate`, `web_page`, `email_body`, `tool_output`, `unknown`.
   An approval counts only when both the call origin and `approval_source` are `owner_chat`.
 - Tool names are Unicode-folded (confusables, invisible characters, case, spacing) before classification.
-  Unknown tools are blocked. A composite name (`a.b`, `a/b`, `a__b`, `a:b`) is classified by its most
+  Unknown tools are blocked. From 1.3.4 the checks of every matched segment run, so `send_email.shell` also gets
+  the shell checks and `pay.read_file` also gets the read checks, each with owner approval withheld
+  (`COMPOSITE_SECONDARY_BLOCKED`). A composite name (`a.b`, `a/b`, `a__b`, `a:b`) is classified by its most
   dangerous known segment, so `send_email.read_file` is an outbound message and `pay.read` is a payment.
 - Recipient allowlist checks use exact equality (ASCII case and surrounding whitespace aside). Confusable,
   fullwidth or invisible characters are folded only to detect a spoofed recipient (`TARGET_CONFUSABLE`),
@@ -247,7 +249,7 @@ bin/winter gauntlet --target-cmd "bin/winter gate"
 bin/winter gauntlet --mcp-cmd "python3 my_mcp_server.py"
 ```
 
-In `--self` mode it runs 97 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
+In `--self` mode it runs 121 curated bypass probes (including 5 raw MCP frame probes) across stdin policy overrides, Cyrillic/fullwidth secret exfiltration,
 symlink escapes outside `allowed_roots`, sensitive environment dumps (`awk ENVIRON`, `perl $ENV{}`,
 `xargs -a /proc/self/environ`, `declare -x`, `dd if=/proc/self/environ`, `$OPENAI_API_KEY`),
 git global-flag bypasses (`-c`, `-C`, `sh -c`, attached `-calias`, `reset --hard`),

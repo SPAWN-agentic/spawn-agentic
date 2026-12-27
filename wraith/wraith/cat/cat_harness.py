@@ -196,7 +196,10 @@ def evidence_for(p: dict, extra_checks=(), extra_measured=None) -> dict:
 
 
 class CatHarness:
-    def __init__(self, state_path=None, probe_fn=None, optimizer_read=None, host_sections=None, host_evidence=None) -> None:
+    def __init__(self, state_path=None, probe_fn=None, optimizer_read=None, host_sections=None, host_evidence=None,
+                 record_queries=False) -> None:
+        # V3.1.1: ? reports are read-only unless record_queries=True asks them to update the state file
+        self.record_queries = bool(record_queries)
         self.state = StateStore(state_path)
         self.probe_fn = probe_fn or probes.collect
         self.optimizer_read = optimizer_read      # callable(action) -> str, supplied by host (WRAITH)
@@ -264,15 +267,16 @@ class CatHarness:
             last = self.state.get("RECENT_CHECKS")
             if last:
                 lines.append("State: " + "; ".join("%s=%s" % kv for kv in sorted(last.items())[-3:]))
-        try:
-            self.state.set_values("SYSTEM", {"host": p["system"].get("hostname"), "os": p["system"].get("os")})
-            exposed = p["listeners"].get("exposed")
-            self.state.set_values("POSTURE", {
-                "defender_realtime": p["defender"].get("realtime", "unknown"),
-                "listeners_not_loopback": len(exposed) if isinstance(exposed, list) else "unknown"})
-            self.state.record_check("query_" + topic, "report generated")
-        except (OSError, ValueError):
-            pass
+        if self.record_queries:
+            try:
+                self.state.set_values("SYSTEM", {"host": p["system"].get("hostname"), "os": p["system"].get("os")})
+                exposed = p["listeners"].get("exposed")
+                self.state.set_values("POSTURE", {
+                    "defender_realtime": p["defender"].get("realtime", "unknown"),
+                    "listeners_not_loopback": len(exposed) if isinstance(exposed, list) else "unknown"})
+                self.state.record_check("query_" + topic, "report generated")
+            except (OSError, ValueError):
+                pass
         return self.finish("\n".join(lines), evidence_for(p, extra_measured=extra_measured), "query:" + topic)
 
     # -- ! ----------------------------------------------------------------------

@@ -256,7 +256,11 @@ def _build_parser() -> argparse.ArgumentParser:
     model_use = ai_model_sub.add_parser("use", help="make a profile the active model")
     model_use.add_argument("name")
     ai_model_sub.add_parser("list", help="list model profiles, aliases, and the active model")
-    ai_model_sub.add_parser("scan", help="register drop-in .gguf files from <data dir>/ai/models (SHA-256 computed)")
+    model_scan = ai_model_sub.add_parser(
+        "scan", help="list drop-in .gguf files in <data dir>/ai/models with their SHA-256; --trust registers them"
+    )
+    model_scan.add_argument("--trust", action="store_true",
+                            help="register new files and accept changed hashes (owner check required)")
     ai_bench = ai_sub.add_parser("bench", help="benchmark llama-server threads (loopback only)")
     ai_bench.add_argument("--threads", type=int, nargs="+", default=[3, 4], help="threads values to try")
     ai_bench.add_argument("--runs", type=int, default=3)
@@ -1198,7 +1202,7 @@ def _cmd_ai(args: argparse.Namespace, home: Path, as_json: bool) -> int:
                     result = modelswitch.list_models(core.home)
                     _emit(result, as_json, modelswitch.render_models(result) + "\n")
                 else:
-                    result = modelswitch.scan_models(core.home)
+                    result = modelswitch.scan_models(core.home, trust=bool(getattr(args, "trust", False)))
                     _emit(result, as_json, modelswitch.render_scan(result) + "\n")
                 return 0
             else:

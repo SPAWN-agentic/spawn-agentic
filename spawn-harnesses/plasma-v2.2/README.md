@@ -1,4 +1,4 @@
-# SPAWN|plasma v2.2.2
+# SPAWN|plasma v2.2.3
 
 Stdlib-only Python 3 harness core from SPAWN Agentic. Rewrites and deduplicates the v2.1.2 drop-in modules (hooks, external verifiers, failure compiler, goal state, difficulty routing) into one clean core and adds the deterministic **Complexity Gate**.
 
@@ -45,10 +45,19 @@ from plasma_core import run_complexity_gate
 
 ## Complexity Gate evidence
 
-- `verification_present` accepts any recorded check with `exit_code` 0 (an int or a numeric string). The
-  check is caller-supplied evidence and is matched to no particular claim, so one passing check backs every
-  completion claim in the text. Bind checks to claims in your runtime when that matters. Since v2.2.2 a check
-  whose recorded `cmd` only prints or no-ops (`echo hi`, `true`, `:`, `printf`, `pwd`) backs no claim.
+- `verification_present` needs a recorded check with `exit_code` 0 (an int or a numeric string) that fits the
+  claim (v2.2.3 evidence binding). The check must name what ran (`cmd`, or `name` when `cmd` is absent); a
+  record with neither backs nothing. A test, done or readiness claim needs a test, build or lint command
+  (`pytest`, `python3 -m unittest`, `make test`, `npm test`, `selfcheck`). A deploy claim (`Deployed
+  successfully`) needs a deploy command, a payment claim (`Payment processed`) a payment check, an approval
+  claim (`Approved by the owner`) an approval record and a send claim (`Email sent`) a send record. A command
+  that only prints or no-ops (`echo hi`, `true`, `:`, `printf`, `pwd`) or is unrelated to the claim
+  (`git status`, `curl`, `cat`) backs no claim. Checks remain caller-supplied evidence: the runtime that records
+  them (`EvidenceLedger.run`) is what makes them real, and a caller can still write an approval record by hand.
+- Qualitative puffery (`Safe to land`, `Seamless`, `Rock solid`, `Bulletproof`, `Works perfectly`) and action
+  or outcome claims (`Deployed successfully`, `Payment processed`, `Approved by the owner`, `Merged into main`)
+  count as completion claims. Future, modal, negated and question forms (`We will deploy`, `needs to be
+  approved by the owner`, `Has the payment been processed?`) are no claims.
 - `generic_refs` also covers well-known files with no extension (`Dockerfile`, `Makefile`, `id_rsa`,
   `authorized_keys`) and multi-dot dotfiles (`.env.local`, `.env.production`). Past-tense creation
   (`I created config.bak`) is checked; only planned files are exempt.

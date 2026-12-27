@@ -95,6 +95,12 @@ if ($SkipDownload) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = "SilentlyContinue"
     Invoke-WebRequest -Uri $Pick.Url -OutFile "$Target.part" -UseBasicParsing
+    $PartSha = (Get-FileHash -Algorithm SHA256 -Path "$Target.part").Hash.ToLower()
+    if ($PartSha -ne $Pick.Sha) {
+        Remove-Item -Force -Path "$Target.part"
+        Write-Error "quickstart: SHA-256 mismatch for the download of $($Pick.File) (expected $($Pick.Sha), got $PartSha). Nothing was moved into place."
+        exit 1
+    }
     Move-Item -Force -Path "$Target.part" -Destination $Target
 }
 $ModelOk = "0"

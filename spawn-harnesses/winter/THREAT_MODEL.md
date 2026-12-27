@@ -30,7 +30,7 @@ If any assumption fails, Winter's decisions are advisory only.
 
 | Surface | Control |
 |---|---|
-| Outbound messages | Owner approval from a verified origin; every target field on the call, at any depth and under renamed routing keys, must be allowed by exact equality; call-level and argument targets must agree; confusable recipients are refused. Composite tool names take their most dangerous segment. |
+| Outbound messages | Owner approval from a verified origin; every target field on the call, at any depth and under renamed routing keys, must be allowed by exact equality; call-level and argument targets must agree; confusable recipients are refused. Composite tool names take their most dangerous segment, and every other matched segment's checks also run with owner approval withheld. Routing synonyms, spaced, trimmed and look-alike key variants, non-ASCII keys and destination-shaped values under unknown keys count as targets. |
 | Payments and contracts | Explicit owner approval; exactly one positive amount (amount-like fields at any depth must agree) that matches `approved_amount`; every target matches `approved_target` exactly. |
 | Shell | Static Bash model: normalization, segment parsing, wrapper stripping, recursive `sh -c` and `find -exec`, network tool and interpreter egress, files uploaded by network tools, sensitive reads and environment dumps, write-target extraction, dynamic command names and stdin-fed interpreters fail closed, local scripts need approval. |
 | Files | Every path argument resolves (after symlinks) inside `allowed_roots`, avoids sensitive names, and is a regular file (directories only for list and move tools); NUL bytes are refused. |

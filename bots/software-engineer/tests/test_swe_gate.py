@@ -724,7 +724,7 @@ class TestFileCoverage(OwaspCase):
     def test_version(self):
         code, out, _ = run_gate("--version")
         self.assertEqual(code, 0)
-        self.assertIn("1.1.0", out)
+        self.assertIn("1.1.1", out)
 
 
 if __name__ == "__main__":

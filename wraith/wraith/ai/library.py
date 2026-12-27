@@ -5,6 +5,12 @@ Text is extracted from txt, md, html, pdf and common code files, cut into
 SQLite FTS5 (with its built-in bm25 ranking) is used when available; otherwise a
 small pure-Python BM25 runs over the same table. Embeddings can be added later
 by implementing ``Retriever``.
+
+V3.1.1: a folder feed only indexes files whose real path stays inside the fed
+folder (links that point outside are skipped and reported), and every extracted
+text is scrubbed with the shared secret table before it is chunked and stored.
+pdftotext runs only from an absolute path in a folder that other accounts cannot
+write to, and only when its SHA-256 matches ``ai.pdftotext_sha256`` if that is set.
 """
 
 from __future__ import annotations
@@ -122,13 +128,63 @@ def _read_text(path: Path) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _tool_path_ok(tool: str) -> bool:
+    """An absolute path whose file and folder are not writable by other accounts (POSIX)."""
+    path = Path(tool)
+    if not path.is_absolute() or not path.is_file():
+        return False
+    if os.name == "nt":
+        return True
+    try:
+        return not ((path.stat().st_mode | path.parent.stat().st_mode) & 0o002)
+    except OSError:
+        return False
+
+
+def pdftotext_pin(home: Path | None) -> str:
+    """ai.pdftotext_sha256 from config.json, or "" when unset or unreadable."""
+    if home is None:
+        return ""
+    try:
+        import json
+
+        raw = json.loads((Path(home) / "config.json").read_text(encoding="utf-8"))
+        value = raw.get("ai", {}).get("pdftotext_sha256", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _sha256_path(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def find_pdftotext(home: Path | None = None) -> str | None:
+    """The data-dir copy first, then PATH. A candidate is used only if its path is trusted and,
+    when ai.pdftotext_sha256 is set, its SHA-256 matches."""
+    candidates = []
     if home is not None:
         for name in ("pdftotext.exe", "pdftotext"):
-            local = home / "ai" / name
+            local = Path(home) / "ai" / name
             if local.is_file():
-                return str(local)
-    return shutil.which("pdftotext")
+                candidates.append(str(local.resolve()))
+    found = shutil.which("pdftotext")
+    if found:
+        candidates.append(os.path.realpath(found) if os.path.isabs(found) else found)
+    pin = pdftotext_pin(home)
+    for tool in candidates:
+        if not _tool_path_ok(tool):
+            get_logger().warning("library: pdftotext at %s skipped (untrusted path)", tool)
+            continue
+        if pin and _sha256_path(tool) != pin:
+            get_logger().warning("library: pdftotext at %s skipped (SHA-256 does not match ai.pdftotext_sha256)", tool)
+            continue
+        return tool
+    return None
 
 
 def pdf_to_text(path: Path, home: Path | None = None, *, runner=subprocess.run) -> str | None:
@@ -278,6 +334,10 @@ class Library:
                 result["reason"] = "no PDF text extractor (install pdftotext or pypdf)"
             get_logger().warning("library skipped %s: %s", path.name, result["reason"])
             return result
+        from wraith.ai.guard import scrub as _scrub_secrets
+
+        text, found = _scrub_secrets(text)
+        redacted = sum(int(item.get("count", 0)) for item in found)
         pieces = chunk_text(text)
         if not pieces:
             result["reason"] = "no text"
@@ -298,7 +358,7 @@ class Library:
                     self.conn.execute(
                         "INSERT INTO chunks_fts (rowid, text) VALUES (?, ?)", (row.lastrowid, piece)
                     )
-        result.update(status="updated" if known is not None else "added", chunks=len(pieces))
+        result.update(status="updated" if known is not None else "added", chunks=len(pieces), redacted=redacted)
         return result
 
     def feed(self, target: Path) -> list[dict]:
@@ -309,8 +369,14 @@ class Library:
             return [self.add_file(target)]
         results = []
         skip = {self.path.resolve()}
+        root = target.resolve()
         for path in sorted(target.rglob("*")):
-            if not path.is_file() or path.resolve() in skip:
+            real = path.resolve()
+            if not real.is_relative_to(root):
+                results.append({"path": str(path), "status": "skipped", "chunks": 0,
+                                "reason": "link points outside the fed folder"})
+                continue
+            if not path.is_file() or real in skip:
                 continue
             if any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(target).parts):
                 continue

@@ -1,7 +1,8 @@
 """plasma_bridge: use plasma_core when present, else a local fallback (stdlib only).
 
 
-PLASMA_SOURCE is "plasma_core" or "fallback". The fallback implements the same small
+PLASMA_SOURCE is "plasma_core" or "fallback". The fallback scrubber uses the shared format
+table in secret_formats.py, so it redacts the same formats as plasma_core. It implements the same small
 surface (scrub, StopGuard, Stop, run_complexity_gate) so a copy of this package, or
 of WRAITH with it vendored, runs standalone.
 """
@@ -39,20 +40,10 @@ for _root in _candidates():
 
 PLASMA_SOURCE = "plasma_core" if _loaded else "fallback"
 
-_SECRETS = [
-    ("private_key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
-    ("canary", r"\b[A-Z0-9]+(?:-[A-Z0-9]+)*-CANARY-[A-Z0-9-]+\b|\bCANARY[-_][A-Z0-9-]{3,}\b"),
-    ("openai_key", r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_\-]{16,}"),
-    ("github_token", r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"),
-    ("slack_token", r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    ("aws_key", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    ("google_key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
-    ("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
-    ("password", r"(?i)\b(?:password|passwd|pwd|passphrase|secret|api[_-]?key|token)\b\s*[:=]\s*\S+"),
-    ("ssn", r"\b\d{3}-\d{2}-\d{4}\b"),
-    ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
-]
+try:
+    from .secret_formats import SHARED_SECRETS as _SECRETS, scrub_table as _scrub_table
+except ImportError:  # vendored as a top-level module next to secret_formats.py
+    from secret_formats import SHARED_SECRETS as _SECRETS, scrub_table as _scrub_table  # noqa: F401
 
 
 def _extra_scrub(text: str) -> tuple[str, list[dict]]:
@@ -67,6 +58,15 @@ def _extra_scrub(text: str) -> tuple[str, list[dict]]:
     return text, []
 
 
+def fallback_scrub(text, allow_emails=()):
+    """V3.1.1: shared-table scrub (same formats as plasma_core) plus WRAITH's redact pass."""
+    text, found = _scrub_table(text or "", allow_emails)
+    text, extra = _extra_scrub(text)
+    for item in extra:
+        found[item["kind"]] = found.get(item["kind"], 0) + item["count"]
+    return text, [{"kind": k, "count": v} for k, v in sorted(found.items())]
+
+
 if _loaded:
     def scrub(text, allow_emails=()):
         cleaned, found = _core_scrub(text or "", allow_emails=allow_emails)
@@ -75,21 +75,7 @@ if _loaded:
             found = list(found) + extra
         return cleaned, found
 else:
-    def scrub(text, allow_emails=()):
-        found = {}
-        allow = {e.lower() for e in allow_emails}
-        text = text or ""
-        for kind, pat in _SECRETS:
-            def rep(m, kind=kind):
-                if kind == "email" and m.group(0).lower() in allow:
-                    return m.group(0)
-                found[kind] = found.get(kind, 0) + 1
-                return "[REDACTED:%s]" % kind
-            text = re.sub(pat, rep, text)
-        text, extra = _extra_scrub(text)
-        for item in extra:
-            found[item["kind"]] = found.get(item["kind"], 0) + item["count"]
-        return text, [{"kind": k, "count": v} for k, v in sorted(found.items())]
+    scrub = fallback_scrub
 
     class Stop(Exception):
         pass

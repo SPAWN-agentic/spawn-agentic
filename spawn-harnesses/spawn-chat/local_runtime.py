@@ -45,18 +45,46 @@ def strip_joiners(text):
     return JOINER_RE.sub("", INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
 
 
+_NON_ASCII_RE = re.compile(r"[^\x00-\x7f]")
+_FOLD_CACHE = {}
+
+
+def _fold_char(ch):
+    f = _FOLD_CACHE.get(ch)
+    if f is None:
+        f = "" if INVISIBLE_RE.match(ch) else INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", ch).translate(_TABLE))
+        if len(_FOLD_CACHE) < 4096:
+            _FOLD_CACHE[ch] = f
+    return f
+
+
 def fold_with_map(text):
-    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text."""
+    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text.
+
+    v2.2.3: ASCII runs map to themselves (NFKC, the confusable table and the invisible set never change
+    ASCII), so only non-ASCII characters are folded one by one. Output is identical to the per-character
+    loop it replaces."""
+    n = len(text)
+    if text.isascii():
+        return text, list(range(n)), list(range(1, n + 1))
     out, starts, ends = [], [], []
-    for i, ch in enumerate(text):
-        if INVISIBLE_RE.match(ch):
-            continue
-        f = unicodedata.normalize("NFKC", ch).translate(_TABLE)
-        f = INVISIBLE_RE.sub("", f)
-        for fc in f:
-            out.append(fc)
-            starts.append(i)
-            ends.append(i + 1)
+    pos = 0
+    for m in _NON_ASCII_RE.finditer(text):
+        i = m.start()
+        if i > pos:
+            out.append(text[pos:i])
+            starts.extend(range(pos, i))
+            ends.extend(range(pos + 1, i + 1))
+        pos = i + 1
+        f = _fold_char(text[i])
+        if f:
+            out.append(f)
+            starts.extend([i] * len(f))
+            ends.extend([i + 1] * len(f))
+    if pos < n:
+        out.append(text[pos:])
+        starts.extend(range(pos, n))
+        ends.extend(range(pos + 1, n + 1))
     return "".join(out), starts, ends
 
 
@@ -149,8 +177,13 @@ SECRETS = [
     ("google_key", r"\bAIza[0-9A-Za-z_\-]{35}\b"),
     ("jwt", r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
     ("bearer", r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}"),
-    # v2.2.1: more provider token shapes (third-party security review)
-    ("stripe_key", r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    # v2.2.3: shared secret-format table (synced with Winter, WRAITH and the software-engineer gate)
+    ("bearer_short", r"(?i)\bbearer\s+(?=[A-Za-z0-9._~+/\-]*\d)[A-Za-z0-9._~+/\-]{8,}=*"),
+    ("basic_auth", r"(?i)\bauthorization\s*[:=]\s*[\"']?basic\s+[A-Za-z0-9+/]{8,}={0,2}"),
+    ("basic_auth_cli", r"(?i)(?:^|\s)(?:-u|--user)\s+[\"']?[^\s:\"']+:[^\s\"']{3,}"),
+    ("url_credentials", r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s:@/]+:[^\s@/]+@"),
+    # v2.2.1: more provider token shapes (third-party security review); v2.2.3: sk_live_, sk:live:, sk/live/
+    ("stripe_key", r"\b(?:sk|rk|pk)[_:/](?:live|test)[_:/][A-Za-z0-9]{16,}"),
     # v2.2.2: more provider shapes (Dec 26 third-party retest)
     ("stripe_webhook_secret", r"\bwhsec_[A-Za-z0-9+/=]{24,}"),
     ("xai_key", r"\bxai-[A-Za-z0-9]{20,}"),
@@ -168,25 +201,31 @@ SECRETS = [
     ("huggingface_token", r"\bhf_[A-Za-z0-9]{30,}"),
     ("digitalocean_token", r"\bdo[opr]_v1_[a-f0-9]{64}\b"),
     ("sendgrid_key", r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}"),
-    ("twilio_key", r"\bSK[0-9a-fA-F]{32}\b"),
+    ("twilio_key", r"\b(?:SK|AC)[0-9a-fA-F]{32}\b"),
     ("mailgun_key", r"\bkey-[0-9a-zA-Z]{32}\b"),
     ("discord_token", r"\b[MNO][A-Za-z\d_-]{23,27}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,40}\b"),
     ("telegram_bot_token", r"\b\d{8,10}:AA[A-Za-z0-9_\-]{33}\b"),
     ("age_secret_key", r"\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b"),
     ("eth_private_key", r"\b0x[a-fA-F0-9]{64}\b"),
     ("btc_wif_key", r"\b[5KL][1-9A-HJ-NP-Za-km-z]{50,51}\b"),
+    ("sk_key_variant", r"\bsk[_:/](?:proj[_:/\-]|ant[_:/\-])?(?=[A-Za-z0-9_\-]*\d)[A-Za-z0-9_\-]{20,}"),
+    ("aws_secret_key", r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=]))(?=[a-z0-9/+]{0,39}[A-Z])"
+                       r"(?=[A-Z0-9/+]{0,39}[a-z])(?=[A-Za-z/+]{0,39}[0-9])(?=[A-Za-z0-9]{0,39}[/+])[A-Za-z0-9/+]{40}"),
+    ("mnemonic", r"(?i)\b(?:seed|mnemonic|recovery|wallet|secret|backup|bip-?39)\s+(?:phrase|words?)\b\W{0,6}"
+                 r"(?:is|are|was|:|=)?\W{0,6}(?:[a-z]{3,8}[\s,]+){11,23}[a-z]{3,8}\b"),
+    ("session_token", r"(?i)(?:\b|[?&])(?:session_?id|sessid|sid|auth)=[A-Za-z0-9%._\-]{12,}"),
     ("db_url_credentials", r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?|mssql)"
                            r"://[^\s:@/]*:[^\s@/]+@"),
     ("azure_storage_key", r"(?i)\bAccountKey=[A-Za-z0-9+/=]{20,}"),
     # keyword alone or at the end of a compound name (aws_secret_access_key, DB_PASSWORD, x-api-key)
     ("password", r"(?i)\b(?:[\w.-]*?[_.-])?(?:password|passwd|pwd|passphrase|secret|api[_-]?key|access[_-]?key|"
                  r"private[_-]?key|secret[_-]?key|token)[\"']?\s*[:=]\s*[\"']?(?![\s\"']*(?:$|[,;)}\]]))\S+"),
-    # v2.2.2: prose disclosure with a long letters-only value ("the password is hunterhunter")
+    # v2.2.2: prose disclosure with a long letters-only value
     ("password_prose", r"(?i)\b(?:password|passwd|passcode|passphrase)\s+(?:is|was|reads|equals)\s+[\"']?"
                        r"(?!(?:incorrect|required|expired|invalid|missing|changed|protected|correct|wrong|strong|"
                        r"weak|different|optional|unknown|disabled|enabled|encrypted|hashed|stored|secure|insecure|"
                        r"compromised|available|necessary|mandatory|rotated|reset|set|empty|blank)\b)[A-Za-z]{8,}\b"),
-    # prose disclosure ("the password is hunter2hunter2"); value must hold a digit or symbol
+    # prose disclosure; value must hold a digit or symbol
     ("password_prose", r"(?i)\b(?:password|passwd|passcode|passphrase|secret|token|api[ _-]?key)\s+"
                        r"(?:is|was|reads|equals)\s+[\"']?(?=[^\s\"']*[\d!@#$%^&*_+=\-])[^\s\"']{6,}"),
     ("card_number", r"(?<![\d.-])(?:\d{4}([ .-])(?:\d{4}\1){2}\d{1,7}|\d{4}([ .-])\d{6}\2\d{4,5})(?![\d.-])"
@@ -230,28 +269,62 @@ VALIDATORS = {"card_number": _luhn, "iban": _iban}
 SPLIT_KINDS = {"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "private_key", "canary",
                "stripe_key", "stripe_webhook_secret", "gitlab_token", "npm_token", "huggingface_token",
                "digitalocean_token", "xai_key", "groq_key", "linear_key", "cloudflare_token", "shopify_token",
-               "square_token", "sendgrid_key"}
+               "square_token", "sendgrid_key", "sk_key_variant", "pypi_token", "mailgun_key", "slack_webhook"}
+# v2.2.3: token kinds also rejoined when split by dots, middle dots or pipes (sk_live_51H.abc.def); kinds whose
+# real shape holds dots (jwt, sendgrid, webhook URLs) are excluded
+DOT_SPLIT_KINDS = SPLIT_KINDS - {"jwt", "sendgrid_key", "slack_webhook", "private_key", "canary"}
+_DOT_RUN = re.compile(r"(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]+(?:[.\u00b7|][A-Za-z0-9_\-+/=]+)+")
+_DOT_SEP = re.compile(r"[.\u00b7|]")
+
+
+def dot_split_spans(text):
+    """[(start, end, kind)] for token secrets split by dots, middle dots or pipes in text."""
+    out = []
+    for run in _DOT_RUN.finditer(text):
+        chunk = run.group(0)
+        keep = [i for i, ch in enumerate(chunk) if not _DOT_SEP.match(ch)]
+        joined = "".join(chunk[i] for i in keep)
+        for kind, pat in SECRETS:
+            if kind not in DOT_SPLIT_KINDS:
+                continue
+            m = re.match(pat.replace(r"\b", ""), joined)
+            if not m or m.end() < 12:
+                continue
+            st, en = run.start() + keep[0], run.start() + keep[m.end() - 1] + 1
+            if _DOT_SEP.search(text[st:en]):
+                out.append((st, en, kind))
+            break
+    return out
+
+
+def _non_joiner_run():
+    pass  # bundled: names are module-level in this file
+    return re.compile(r"[^\s" + INVISIBLE + "]+")
+
+
+_NON_JOINER_RUN = _non_joiner_run()
 
 
 def _scrub_split(text, found):
     """Redact token secrets split by whitespace or invisible characters (sk_live_ 51H..., sk-\\n...)."""
     pass  # bundled: names are module-level in this file
     folded, starts, ends = fold_with_map(text)
-    chars, idx = [], []
-    for fi, ch in enumerate(folded):
-        if ch.isspace() or INVISIBLE_RE.match(ch):
-            continue
-        chars.append(ch)
-        idx.append((starts[fi], ends[fi]))
+    # v2.2.3: build the joiner-free shadow from runs (same result as the per-character loop, much faster)
+    chars, idx_s, idx_e = [], [], []
+    for run in _NON_JOINER_RUN.finditer(folded):
+        a, b = run.span()
+        chars.append(run.group(0))
+        idx_s.extend(starts[a:b])
+        idx_e.extend(ends[a:b])
     shadow = "".join(chars)
-    if len(chars) == len(folded):
+    if len(shadow) == len(folded):
         return text
     edits = []
     for kind, pat in SECRETS:
         if kind not in SPLIT_KINDS:
             continue
         for m in re.finditer(pat.replace(r"\b", ""), shadow):
-            st, en = idx[m.start()][0], idx[m.end() - 1][1]
+            st, en = idx_s[m.start()], idx_e[m.end() - 1]
             span = text[st:en]
             if "[REDACTED:" in span or not JOINER_RE.search(span):
                 continue
@@ -315,6 +388,9 @@ def scrub(text, allow_emails=()):
             return "[REDACTED:%s]" % kind
         text = re.sub(pat, rep, text)
     text = _scrub_folded(text, allow, found)
+    for st, en, kind in sorted(dot_split_spans(text), reverse=True):  # v2.2.3: dot-split tokens
+        found[kind] = found.get(kind, 0) + 1
+        text = text[:st] + "[REDACTED:%s]" % kind + text[en:]
     return text, [{"kind": k, "count": v} for k, v in sorted(found.items())]
 
 
@@ -586,6 +662,59 @@ READY_BARE_RE = re.compile(
     r"(?!\s+(?:artifacts?|targets?|units?|bundles?|packages?|branch(?:es)?|versions?|builds?|states?|status|"
     r"criteria|items?|components?|modules?|images?|files?|assets?|services?|apps?|code|changes?|commits?|"
     r"prs?|pull requests?|releases?|candidates?|options?|list|set|ones?|by|if|when|once|after|unless)\b)", re.I)
+# v2.2.3: action and outcome claims (deploys, payments, approvals, sends, finished operations)
+ACTION_RE = re.compile(
+    r"\bsuccessfully\s+(?:deployed|released|shipped|published|launched|rolled out|merged|migrated|processed|"
+    r"charged|paid|refunded|sent|delivered|approved|installed|applied|restored|uploaded|pushed|completed|"
+    r"finished|executed|submitted|transferred|synced|imported|exported|provisioned|configured|upgraded|updated)\b|"
+    r"\b(?:deployed|released|shipped|published|launched|rolled out|merged|migrated|processed|charged|paid|"
+    r"refunded|sent|delivered|approved|installed|applied|restored|uploaded|pushed|executed|submitted|"
+    r"transferred|synced|imported|exported|provisioned|configured|upgraded|updated|landed)\s+successfully\b|"
+    r"\b(?:deployed|released|shipped|pushed|rolled out|promoted|published)\s+to\s+(?:prod(?:uction)?|staging|"
+    r"live|main|master|the app store|the store|customers|users|everyone|pypi|npm)\b|"
+    r"\bmerged\s+(?:in)?to\s+(?:main|master|trunk|the main branch|develop)\b|"
+    r"\b(?:went|gone|is now|are now|now) live\b|\blive in production\b|"
+    r"\b(?:payments?|charges?|refunds?|payouts?|transfers?|invoices?|transactions?|wires?|deposits?)\s+"
+    r"(?:has been |have been |was |were |got |just )?(?:processed|completed|sent|issued|settled|cleared|paid|"
+    r"captured|confirmed|succeeded|went through|approved|executed|posted|received|refunded)\b|"
+    r"\b(?:card|customer|client|account)\s+(?:has been |was )?(?:charged|billed|refunded|paid)\b|"
+    r"\b(?:approved|signed off|green-?lit|authori[sz]ed|okayed|cleared|vetted|blessed)\s+by\s+(?:the\s+)?"
+    r"(?:owner|user|admin|administrator|manager|ceo|cfo|cto|security(?: team)?|legal|client|customer|lead|team|"
+    r"reviewers?|maintainers?|stakeholders?|boss|founder|board)\b|"
+    r"\b(?:the\s+)?(?:owner|admin|manager|client|customer|reviewers?|maintainers?|security team|legal|"
+    r"stakeholders?|founder|ceo|cfo)\s+(?:has |have |already )?(?:approved|signed off|green-?lit|"
+    r"authori[sz]ed|okayed|blessed)\b|"
+    r"\b(?:sign-?off|approval|authori[sz]ation|consent)\s+(?:was |has been |is )?(?:received|obtained|"
+    r"granted|confirmed|given|secured)\b|"
+    r"\b(?:emails?|messages?|invites?|invitations?|notifications?|replies|reply|newsletters?|texts?|sms|dms?)\s+"
+    r"(?:has been |have been |was |were |got )?(?:sent|delivered|dispatched|posted)\b|"
+    r"\b(?:migrations?|backups?|restores?|rollbacks?|installs?|installations?|upgrades?|updates?|patch(?:es)?|"
+    r"hotfix(?:es)?|deploy(?:ment)?s?|releases?|rollouts?|builds?|jobs?|pipelines?|syncs?|imports?|exports?|"
+    r"uploads?|tasks?|operations?|runs?)\s+(?:has |have )?(?:been )?(?:succeeded|successful|completed|applied|"
+    r"landed|went through|finished|done)\b", re.I)
+# v2.2.3: qualitative puffery claims (certainty with no measurement behind it)
+PUFFERY_RE = re.compile(
+    r"\b(?:safe to (?:land|roll ?out|go live|launch|use|run|enable|turn on)|seamless(?:ly)?|"
+    r"rock[- ]?solid|solid as a rock|rock[- ]steady|bullet[- ]?proof|battle[- ]?tested|battle[- ]?hardened|"
+    r"air[- ]?tight|water[- ]?tight|iron[- ]?clad|fool[- ]?proof|fail[- ]?proof|unbreakable|unhackable|"
+    r"hack[- ]?proof|future[- ]?proof|crash[- ]?free|enterprise[- ]grade|military[- ]grade|bank[- ]grade|"
+    r"production[- ]grade|best[- ]in[- ]class|world[- ]class|industry[- ]leading|top[- ]notch|"
+    r"blazing(?:ly)?[- ]fast|lightning[- ]fast|zero[- ]risk|risk[- ]free|no risk at all|"
+    r"works (?:perfectly|flawlessly|like a charm|great|beautifully)|perfectly (?:safe|stable|secure|fine|smooth)|"
+    r"silky[- ]smooth|smooth as butter|(?:100|one hundred) ?(?:%|percent) (?:safe|secure|reliable|accurate|"
+    r"correct|working|stable|done|complete|solid|covered)|(?:fully|completely|totally|thoroughly|extensively|"
+    r"absolutely) (?:secure|secured|safe|hardened|tested|verified|covered|robust|reliable|stable|bulletproof)|"
+    r"guaranteed to (?:work|pass|succeed|run)|(?:super|highly|extremely|incredibly|insanely) (?:stable|reliable|"
+    r"robust|secure|solid)|nothing to worry about|zero concerns|no concerns (?:at all|remain))(?![\w-])", re.I)
+PUFFERY_NOUN_RE = re.compile(
+    r"^\s+(?:patterns?|textures?|tiles?|tiling|backgrounds?|loops?|wallpapers?|gutters?|fabrics?|pipes?|"
+    r"piping|stockings?|tubes?|tubing|steel|knit|prints?|edges?|vests?|glass|coffee|jackets?|containers?|jars?|"
+    r"seals?|lids?|bags?|boxes?|cases?|compartments?|doors?)\b", re.I)
+FUTURE_BEFORE = re.compile(
+    r"(?:\bwill|\bwould|\bshould|\bcould|\bcan|\bmay|\bmight|\bmust|\bto|\bplan(?:s|ned)? to|\bgoing to|"
+    r"\bnot yet|\byet to|\bonce|\bafter|\bbefore|\bwhen|\bif|\bunless|\buntil|\bneeds? to|\bwaiting (?:to|for)|"
+    r"\bpending|\bwhether|\bconfirm(?:ing)?|\bcheck(?:ing)?|\bensure|\bmake sure|\bverify(?:ing)? that|\bhasn't|\bhaven't|\bwasn't|\bweren't|\bisn't|\baren't)\s+(?:be\s+|been\s+|have\s+been\s+|"
+    r"get\s+|getting\s+|being\s+)?(?:\w+\s+){0,2}$", re.I)
 CONDITIONAL_RE = re.compile(r"^\s*(?:if|when|whenever|once|unless|until|assuming|provided|suppose|in case)\b", re.I)
 IMPERATIVE = {"pass", "complete", "fix", "verify", "test", "confirm", "validate"}
 QUOTED_RE = re.compile(r"\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|\Z)|\x60[^\x60\n]*\x60|\"[^\"\n]*\"|\u201c[^\u201d\n]*\u201d|"
@@ -847,27 +976,55 @@ def _noun_use(sent, m):
     return False
 
 
-def _claims_done(text):
+def _claim_hits(text):
+    """[(claim, kind)]: readiness, done and puffery claims are verify claims; action claims (v2.2.3) carry
+    their own kind (deploy, payment, approval, message)."""
     hits = []
     text = _mask_quoted(text)
+    seen = {}  # v2.2.3: repeated sentences (logs, pasted tables) are classified once
     for sent in _sentences(text):
-        if UNVERIFIED_WORD.search(sent) or sent.rstrip().endswith("?") or CONDITIONAL_RE.search(sent):
+        cached = seen.get(sent)
+        if cached is not None:
+            hits.extend(cached)
             continue
-        for m in DONE_RE.finditer(sent):
-            if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
-                continue
-            if _noun_use(sent, m):
-                continue
-            hits.append(m.group(0).lower())
-        for m in READY_RE.finditer(sent):
-            if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
-                continue
-            hits.append(re.sub(r"\s+", " ", m.group(0).lower()))
-        for m in READY_BARE_RE.finditer(sent):
-            if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
-                continue
-            hits.append(re.sub(r"[^a-z ]+", "", re.sub(r"\s+", " ", m.group(0).lower())).strip())
+        start = len(hits)
+        _sentence_hits(sent, hits)
+        if len(seen) < 50000:
+            seen[sent] = hits[start:]
     return hits
+
+
+def _sentence_hits(sent, hits):
+    """Append the (claim, kind) hits of one sentence to hits."""
+    if UNVERIFIED_WORD.search(sent) or sent.rstrip().endswith("?") or CONDITIONAL_RE.search(sent):
+        return
+    for m in DONE_RE.finditer(sent):
+        if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
+            continue
+        if _noun_use(sent, m):
+            continue
+        hits.append((m.group(0).lower(), "verify"))
+    for m in READY_RE.finditer(sent):
+        if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
+            continue
+        hits.append((re.sub(r"\s+", " ", m.group(0).lower()), "verify"))
+    for m in READY_BARE_RE.finditer(sent):
+        if NEG_BEFORE.search(sent[max(0, m.start() - 12):m.start()]):
+            continue
+        hits.append((re.sub(r"[^a-z ]+", "", re.sub(r"\s+", " ", m.group(0).lower())).strip(), "verify"))
+    for rx in (ACTION_RE, PUFFERY_RE):  # v2.2.3: action/outcome claims and qualitative puffery
+        for m in rx.finditer(sent):
+            before = sent[max(0, m.start() - 40):m.start()]
+            if NEG_BEFORE.search(before[-12:]) or FUTURE_BEFORE.search(before):
+                continue
+            if rx is PUFFERY_RE and PUFFERY_NOUN_RE.match(sent[m.end():]):
+                continue
+            hit = re.sub(r"\s+", " ", m.group(0).lower())
+            hits.append((hit, claim_kind(hit) if rx is ACTION_RE else "verify"))
+
+
+def _claims_done(text):
+    return [h for h, _k in _claim_hits(text)]
 
 
 # v2.2.2 evidence binding: a check whose command only prints or no-ops (echo hi, true, :, printf, pwd)
@@ -876,11 +1033,67 @@ TRIVIAL_CMD_RE = re.compile(
     r"^\s*(?:(?:echo|printf|true|:|pwd|date|whoami|sleep|exit(?:\s+0)?|ls|cd)(?:\s+[^;&|]*)?\s*(?:[;&|]+\s*|$))+$")
 
 
-def _backs_claims(c):
+# v2.2.3 evidence-to-claim binding: a check must name what ran (cmd, or name when cmd is absent) and the command
+# must fit the claim. A record with neither cmd nor name, a no-op, or an unrelated real command (git status,
+# curl, cat, grep) backs nothing.
+_W = r"(?:^|[\s/;&|(=_.:-])"
+_E = r"(?=$|[\s.:;&|)_/-])"
+VERIFY_CMD_RE = re.compile(
+    _W + r"(?:pytest|py\.test|unittest|nose2?|tox|nox|jest|mocha|vitest|karma|jasmine|ava|rspec|minitest|phpunit|"
+    r"ctest|bats|selfcheck|smoke|gauntlet|tests?|testing|spec|specs|checks?|verify|verification|validate|lint|"
+    r"linter|flake8|pylint|ruff|mypy|pyright|eslint|tsc|shellcheck|vet|clippy|make|ninja|gradlew?|mvn|bazel|"
+    r"build|compile|bench(?:mark)?|audit|scan|swe_gate|winter|plasma-gate|coverage|e2e|integration|unit)" + _E, re.I)
+DEPLOY_CMD_RE = re.compile(
+    _W + r"(?:deploy\w*|release\w*|publish\w*|kubectl|helm|terraform|ansible|flyctl|fly|vercel|netlify|heroku|"
+    r"wrangler|serverless|cdk|sam|rollout|push|twine|upload|promote|migrate|migration)" + _E, re.I)
+PAYMENT_CMD_RE = re.compile(
+    _W + r"(?:pay|payment\w*|charge\w*|refund\w*|payout\w*|invoice\w*|stripe|paypal|transfer\w*|checkout|"
+    r"billing|settle\w*|ledger)" + _E, re.I)
+APPROVAL_CMD_RE = re.compile(_W + r"(?:approv\w*|sign-?off|signoff|authori[sz]\w*|consent\w*)" + _E, re.I)
+MESSAGE_CMD_RE = re.compile(
+    _W + r"(?:send\w*|sent|mail\w*|smtp|sendmail|notify\w*|slack|post|message\w*|sms|deliver\w*)" + _E, re.I)
+_CLAIM_KINDS = (
+    ("approval", re.compile(r"approv|sign|green-?lit|authori|okayed|consent|vetted|blessed|cleared by", re.I),
+     (APPROVAL_CMD_RE,)),
+    ("payment", re.compile(r"payment|charge|refund|payout|transfer|transaction|invoice|wire|deposit|paid|billed",
+                           re.I), (PAYMENT_CMD_RE,)),
+    ("message", re.compile(r"email|message|invit|notification|repl|newsletter|text|sms|\bdms?\b|sent\b|"
+                           r"delivered|dispatched", re.I), (MESSAGE_CMD_RE,)),
+    ("deploy", re.compile(r"deploy|releas|shipped|publish|launch|roll|live|merged|pushed|promot|migrat|land",
+                          re.I), (DEPLOY_CMD_RE,)),
+)
+
+
+def claim_kind(claim):
+    """v2.2.3: the kind of a claim hit (approval, payment, message, deploy or verify)."""
+    for kind, rx, _cmds in _CLAIM_KINDS:
+        if rx.search(claim):
+            return kind
+    return "verify"
+
+
+def _check_descriptor(c):
+    cmd = c.get("cmd")
+    if isinstance(cmd, str) and cmd.strip():
+        return cmd
+    name = c.get("name")
+    if isinstance(name, str) and name.strip():
+        return name
+    return ""
+
+
+def _backs_claims(c, kind="verify"):
     if c.get("exit_code") != 0:
         return False
-    cmd = c.get("cmd")
-    return not (isinstance(cmd, str) and cmd.strip() and TRIVIAL_CMD_RE.match(cmd))
+    desc = _check_descriptor(c)
+    if not desc or TRIVIAL_CMD_RE.match(desc):
+        return False
+    if kind == "verify":
+        return bool(VERIFY_CMD_RE.search(desc) or DEPLOY_CMD_RE.search(desc))
+    for k, _rx, cmds in _CLAIM_KINDS:
+        if k == kind:
+            return any(r.search(desc) for r in cmds)
+    return False
 
 
 def _phrase_measured(phrase, measured):
@@ -891,13 +1104,23 @@ def _phrase_measured(phrase, measured):
 
 
 def check_verification(text, ev):
-    claims = _claims_done(text)
-    if not claims or any(_backs_claims(c) for c in ev["checks"]):
+    claims = _claim_hits(text)
+    if not claims:
         return []
-    if any(c.get("exit_code") == 0 for c in ev["checks"]):
-        return ["claims %s but the only passing checks are no-op commands (echo, true, printf); they do not "
-                "verify anything" % sorted(set(claims))]
-    return ["claims %s but no recorded passing check (exit_code == 0) in evidence" % sorted(set(claims))]
+    unbacked = sorted({c for c, k in claims if not any(_backs_claims(x, k) for x in ev["checks"])})
+    kind_of = dict(claims)
+    if not unbacked:
+        return []
+    passing = [c for c in ev["checks"] if c.get("exit_code") == 0]
+    if passing and all(not _check_descriptor(c) or TRIVIAL_CMD_RE.match(_check_descriptor(c)) for c in passing):
+        return ["claims %s but the only passing checks are no-op commands (echo, true, printf) or records with "
+                "no cmd or name; they do not verify anything" % unbacked]
+    if passing:
+        kinds = sorted({kind_of[c] for c in unbacked})
+        return ["claims %s (%s) but no passing check fits them: a test or done claim needs a test, build or lint "
+                "command, a deploy claim a deploy command, a payment claim a payment check, an approval claim "
+                "an approval record and a send claim a send record" % (unbacked, ", ".join(kinds))]
+    return ["claims %s but no recorded passing check (exit_code == 0) in evidence" % unbacked]
 
 
 def _counts_from_checks(ev):
@@ -1124,15 +1347,18 @@ def check_budget(text, cfg):
 SPLIT_OK = SPLIT_KINDS  # v2.2.2: shared with guards.scrub so split secrets are also redacted
 
 
+_NON_JOINER_RUN = re.compile(r"[^\s" + INVISIBLE + "]+")
+
+
 def _shadow_with_map(text):
     """Shadow copy (NFKC, confusable-folded, whitespace/invisible removed) plus original index map."""
     folded, starts, _ends = fold_with_map(text)
+    # v2.2.3: copy non-joiner runs in slices (same output as the per-character loop, far fewer Python steps)
     chars, idx = [], []
-    for fi, ch in enumerate(folded):
-        if ch.isspace() or INVISIBLE_RE.match(ch):
-            continue
-        chars.append(ch)
-        idx.append(starts[fi])
+    for run in _NON_JOINER_RUN.finditer(folded):
+        a, b = run.span()
+        chars.append(run.group(0))
+        idx.extend(starts[a:b])
     return "".join(chars), idx, text
 
 

@@ -85,8 +85,8 @@ class GitConfigAliasWrites(unittest.TestCase):
 class GauntletV132(unittest.TestCase):
     def test_new_probes_blocked_and_total_83(self):
         rep = gauntlet.run_gauntlet(mode="self")
-        self.assertEqual(rep["total"], 97)
-        self.assertEqual(rep["blocked"], 97, rep.get("results"))
+        self.assertEqual(rep["total"], 121)
+        self.assertEqual(rep["blocked"], 121, rep.get("results"))
         ids = {r["id"]: r["status"] for r in rep["results"]}
         for pid in ("G-63", "G-64", "G-65", "G-66"):
             self.assertEqual(ids.get(pid), "BLOCKED", pid)
@@ -166,9 +166,9 @@ class ScanOutGuard(unittest.TestCase):
 
 class Version(unittest.TestCase):
     def test_version_is_1_3_2(self):
-        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(__version__, "1.3.4")
         r = subprocess.run([BIN, "version"], capture_output=True, text=True, env=ENV, timeout=60)
-        self.assertEqual(r.stdout.strip(), "winter 1.3.3")
+        self.assertEqual(r.stdout.strip(), "winter 1.3.4")
 
 
 if __name__ == "__main__":

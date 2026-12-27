@@ -1,7 +1,11 @@
 """Drop-in .gguf model discovery and one-step model switching.
 
-Scans ``<data dir>/ai/models/*.gguf``, computes each file's SHA-256 on
-registration (no manual hash typing), and records the profile in config.json.
+Scans ``<data dir>/ai/models/*.gguf`` and computes each file's SHA-256 (no
+manual hash typing). V3.1.1: a scan only reports new files and changed hashes.
+The owner trusts them with ``wraith ai model scan --trust``, which records the
+profile and hash in config.json. A changed hash is never refreshed silently, so
+a swapped file stays blocked until the owner trusts it again. Pinning proves the
+file is the one the owner trusted; it does not prove where the file came from.
 Switching only updates ``ai.active_model``; the running engine notices the
 settings change on the next query and restarts with the selected model.
 
@@ -125,18 +129,21 @@ def render_models(result: dict) -> str:
     return "\n".join(lines)
 
 
-def scan_models(home: Path) -> dict:
-    """Register every regular .gguf in <data dir>/ai/models with its computed SHA-256."""
+def scan_models(home: Path, trust: bool = False) -> dict:
+    """Report every regular .gguf in <data dir>/ai/models with its SHA-256; register only when trust is True."""
     home = Path(home)
     cfg = _load(home)
     settings = cfg.ai
     folder = models_dir(home)
     registered: list[dict] = []
     skipped: list[dict] = []
+    pending: list[dict] = []
     if not folder.is_dir():
         return {
             "registered": [],
             "skipped": [],
+            "pending": [],
+            "trusted": trust,
             "models_dir": str(folder),
             "note": "drop-in folder does not exist yet",
         }
@@ -146,9 +153,9 @@ def scan_models(home: Path) -> dict:
     for item in settings.models:
         by_path[os.path.realpath(_full_path(home, item.path))] = item.name
     changed = False
-    for entry in sorted(folder.iterdir(), key=lambda p: p.name.lower())[:MAX_SCAN_FILES]:
-        if not entry.name.lower().endswith(".gguf"):
-            continue
+    entries = [p for p in sorted(folder.iterdir(), key=lambda p: p.name.lower()) if p.name.lower().endswith(".gguf")]
+    truncated = max(0, len(entries) - MAX_SCAN_FILES)
+    for entry in entries[:MAX_SCAN_FILES]:
         try:
             resolved = validate_path_in_roots(entry, [root], allow_missing=False)
         except PathBoundaryError as exc:
@@ -165,12 +172,22 @@ def scan_models(home: Path) -> dict:
         real = os.path.realpath(resolved)
         if real in by_path:
             existing = by_name[by_path[real]]
-            status = "already registered"
-            if existing.sha256 != digest:
-                by_name[existing.name] = replace(existing, sha256=digest)
-                changed = True
-                status = "hash refreshed"
-            registered.append({"name": existing.name, "file": entry.name, "sha256": digest, "status": status})
+            if existing.sha256 == digest:
+                registered.append({"name": existing.name, "file": entry.name, "sha256": digest,
+                                   "status": "already registered"})
+                continue
+            if not trust:
+                why = ("no hash set yet" if not existing.sha256 else
+                       "HASH CHANGED; the model will not load until you trust it again")
+                pending.append({"name": existing.name, "file": entry.name, "sha256": digest, "status": why})
+                continue
+            by_name[existing.name] = replace(existing, sha256=digest)
+            changed = True
+            registered.append({"name": existing.name, "file": entry.name, "sha256": digest,
+                               "status": "hash trusted by owner"})
+            continue
+        if not trust:
+            pending.append({"name": "", "file": entry.name, "sha256": digest, "status": "new file; trust it with --trust to register"})
             continue
         try:
             base = profile_name_for(entry.name)
@@ -194,7 +211,11 @@ def scan_models(home: Path) -> dict:
         models = tuple(sorted(by_name.values(), key=lambda item: item.name))
         new_ai = parse_ai({**settings.to_dict(), "models": {m.name: m.to_dict() for m in models}})
         save_config(config_path(home), replace(cfg, ai=new_ai))
-    return {"registered": registered, "skipped": skipped, "models_dir": str(folder)}
+    result = {"registered": registered, "skipped": skipped, "pending": pending, "trusted": trust,
+              "models_dir": str(folder)}
+    if truncated:
+        result["truncated"] = truncated
+    return result
 
 
 def render_scan(result: dict) -> str:
@@ -205,7 +226,13 @@ def render_scan(result: dict) -> str:
         lines.append(f"- {row['name']}: {row['file']} sha256 {row['sha256']} ({row['status']})")
     for row in result["skipped"]:
         lines.append(f"- skipped {row['file']}: {row['reason']}")
-    if not result["registered"] and not result["skipped"] and not result.get("note"):
+    for row in result.get("pending", []):
+        lines.append(f"- pending {row['file']} sha256 {row['sha256']} ({row['status']})")
+    if result.get("pending"):
+        lines.append("check these files, then run: wraith ai model scan --trust")
+    if result.get("truncated"):
+        lines.append(f"{result['truncated']} more .gguf files were not scanned (limit {MAX_SCAN_FILES})")
+    if not result["registered"] and not result["skipped"] and not result.get("pending") and not result.get("note"):
         lines.append("no .gguf files found")
     return "\n".join(lines)
 

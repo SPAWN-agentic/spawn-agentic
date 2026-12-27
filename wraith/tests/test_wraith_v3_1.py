@@ -47,7 +47,9 @@ def gguf(path: Path, payload: bytes = b"model") -> str:
 # -- 1. model switcher -------------------------------------------------------------
 def test_model_scan_registers_with_computed_hash(data):
     digest = gguf(data / "ai" / "models" / "My Custom.gguf")
-    result = modelswitch.scan_models(data)
+    preview = modelswitch.scan_models(data)
+    assert preview["registered"] == [] and preview["pending"][0]["sha256"] == digest
+    result = modelswitch.scan_models(data, trust=True)
     assert result["registered"][0]["sha256"] == digest
     listing = modelswitch.list_models(data)
     names = {row["name"]: row for row in listing["models"]}
@@ -87,7 +89,7 @@ def test_model_use_alias_and_unknown(data):
 
 def test_model_cli_list_scan_use(data):
     digest = gguf(data / "ai" / "models" / "extra.gguf")
-    code, out, _ = run_cli("--home", str(data), "--json", "ai", "model", "scan")
+    code, out, _ = run_cli("--home", str(data), "--json", "ai", "model", "scan", "--trust")
     assert code == 0 and digest in out
     code, out, _ = run_cli("--home", str(data), "--json", "ai", "model", "list")
     assert code == 0 and "extra" in json.loads(out)["models"].__repr__() or "extra" in out

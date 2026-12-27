@@ -73,7 +73,7 @@ class TestContextSelection(unittest.TestCase):
 
 
 class TestSelfAuditOverhead(unittest.TestCase):
-    EV = {"checks": [{"name": "t", "exit_code": 0, "stdout": "5 passed"}], "measured": {"tests_passed": 5}}
+    EV = {"checks": [{"name": "unittest", "exit_code": 0, "stdout": "5 passed"}], "measured": {"tests_passed": 5}}
 
     def test_clean_draft_skips_model_audit(self):
         r = ch.evaluate_audit_policy("All 5 tests passed.", self.EV)

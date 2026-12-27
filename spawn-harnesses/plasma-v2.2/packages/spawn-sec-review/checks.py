@@ -186,7 +186,7 @@ def _is_env(rel):
 # ------------------------------------------------------------------ secrets
 _TOKEN_KINDS = {"canary", "openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "bearer"}
 _CORE = dict(SECRETS)
-_STRIPE = re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{8,}")
+_STRIPE = re.compile(r"\b(?:sk|rk)[_:/](?:live|test)[_:/][A-Za-z0-9]{8,}")  # 1.2.2: sk_live_, sk:live:, sk/live/
 _ASSIGN = re.compile(
     r"(?i)(?<![\w])['\"]?([\w.\-]*(?:password|passwd|pwd|passphrase|secret|api[_\-]?key|apikey|token|"
     r"access[_\-]?key|private[_\-]?key)[\w.\-]*)['\"]?\s*[:=]\s*(?:[rbfu]{0,2})(['\"]?)([^'\"\s,;#]+)\2")

@@ -220,7 +220,7 @@ def test_verify_refuses_mismatch(tmp_path):
         verify_model(model, "0" * 64, tmp_path)
 
 
-def test_verify_caches_by_size_and_mtime(tmp_path):
+def test_verify_rehashes_on_every_load(tmp_path):
     model = tmp_path / "m.gguf"
     model.write_bytes(MODEL_BYTES)
     calls = []
@@ -230,12 +230,12 @@ def test_verify_caches_by_size_and_mtime(tmp_path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
     assert verify_model(model, MODEL_SHA, tmp_path, hasher=hasher)["cached"] is False
-    assert verify_model(model, MODEL_SHA, tmp_path, hasher=hasher)["cached"] is True
-    assert len(calls) == 1
+    assert verify_model(model, MODEL_SHA, tmp_path, hasher=hasher)["cached"] is False
+    assert len(calls) == 2  # V3.1.1: the full hash runs on every load
     model.write_bytes(MODEL_BYTES + b"tampered")
     with pytest.raises(WraithError, match="mismatch"):
         verify_model(model, MODEL_SHA, tmp_path, hasher=hasher)
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 # -- loopback ----------------------------------------------------------------

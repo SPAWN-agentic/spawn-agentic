@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.3.4 (2026-12-26)
+
+Security release for the Dec 26 round 3 third-party retest of 1.3.3.
+
+### Tool-call gate
+
+- Composite secondary payloads (H1): a composite tool name runs the checks of every matched category, never
+  only the most dangerous one. Each secondary segment is evaluated on the same arguments with owner approval
+  withheld, so `send_email.shell` with a network command, `send_email.write_file` outside the root and
+  `pay.read_file` on a sensitive path are blocked with `COMPOSITE_SECONDARY_BLOCKED` plus the underlying code.
+- Renamed routing synonyms and key variants (H2): about 70 routing synonyms count as targets on send and pay
+  (`receiver`, `counterparty`, `room_id`, `msisdn`, `invitee`, `attendee`, `participants`, `beneficiary`,
+  `sort_code`, `vpa`, `wallet_address` and more). Keys are folded for confusables and invisibles, trimmed, and
+  spaces or hyphens become underscores (`"recipient email"`, `"to "`, Cyrillic look-alike `to`). Keys that
+  still hold non-ASCII letters, and destination-shaped values (email, phone, URL, `mailto:`) under any
+  non-content key, are targets too. Allowlist approval stays exact.
+- Amount synonyms (M1): `payment`, `transfer`, `debit`, `credit`, `due`, `balance`, `funds`, `fee`, `tip`,
+  `payout`, `refund`, `deposit`, `cents`, `pence` and similar keys are checked beside `amount`. Descriptive
+  keys (`currency`, `due_date`, `payment_method`, `transfer_id`) are ignored, and a nested `transfer` object is
+  scanned for its own amount.
+- Sender fields (M2): `from`, `sender` and `author` holding one plain address or handle no longer block as PII.
+  Anything else in a sender field, and every recipient and body leak, still blocks.
+
+### Secrets
+
+- Shared secret-format table (M3), synced with plasma-v2.2, WRAITH and the software-engineer gate: separator
+  variants (`sk_live_`, `sk:live:`, `sk/live/`, `sk_`, `sk:`, `sk/`), dot, middle-dot and pipe split tokens,
+  `-u user:pass` Basic credentials, credentials in any URL, broader BIP39 mnemonic wording, Linear, Supabase,
+  Cloudflare, DigitalOcean and `sshpass -p`. Cyrillic small te, ka and em fold to Latin for detection.
+
+### Gauntlet and docs
+
+- 24 new probes (G-98 to G-121): 121 probes in `--self`, all blocked with expected codes, grade A+.
+- README sample scorecard category counts now sum to the 159 total; versions bumped to 1.3.4.
+
 ## 1.3.3 (2026-12-26)
 
 Security release for the Dec 26 third-party retest of 1.3.2.

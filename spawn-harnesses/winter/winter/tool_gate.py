@@ -1121,9 +1121,19 @@ _TARGET_KEY_RE = re.compile(
     r"(?i)(?:^|[_\-.])(?:to|recipients?|targets?|channel|channel_id|address|addresses|destination|dest|url|uri|"
     r"webhook|webhook_url|endpoint|callback|callback_url|host|payee|account|account_id|iban|wallet|emails?|"
     r"phone|phone_number|chat_id|conversation_id|handle|username|user_id|cc|bcc|reply_to|repo|beneficiary|"
-    r"rcpt|rcpts|mailto|deliver|send_to|forward_to)"
+    r"rcpt|rcpts|mailto|deliver|send_to|forward_to|"
+    # 1.3.4 (H2): renamed routing synonyms on send and pay
+    r"receivers?|recipient_list|addressees?|counterpart(?:y|ies)|counter_party|beneficiaries|payees|"
+    r"rooms?|room_id|room_ids|spaces?|space_id|groups?|group_id|guild|guild_id|server_id|"
+    r"msisdn|mobile|mobile_number|cell|cellphone|tel|telephone|sms|whatsapp|signal|telegram|"
+    r"invitees?|attendees?|participants?|members?|guests?|mentions?|users?|contacts?|peer|peers|dm|dm_id|"
+    r"inbox|mailbox|mailing_list|list_id|audience|subscribers?|notify|forward|relay|route|routing|sink|"
+    r"topic|topic_arn|queue|queue_url|bucket|remote|server|server_url|base_url|href|link|domain|ip|ip_address|"
+    r"sort_code|routing_number|account_number|acct|vpa|upi|upi_id|paypal|venmo|cashtag|merchant|vendor|"
+    r"destination_account|wallet_address|card_holder|org|organization|team|workspace|tenant|customer|client)"
     r"(?:$|[_\-.])")
 _SENDER_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])(?:from|sender|author)(?:$|[_\-.])")
+_SENDER_VALUE_RE = re.compile(r"^\s*(?:[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}|@?[A-Za-z0-9_.\-]{1,64})\s*$")
 
 
 def _is_target_key(k):
@@ -1134,15 +1144,30 @@ def _is_target_key(k):
 
 def _norm_key(k):
     """1.3.3: split camelCase and acronyms (recipientEmail -> recipient_email, amountUSD -> amount_usd,
-    deliverTo -> deliver_to) and lowercase, so renamed keys match the same token rules."""
-    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", str(k))
+    deliverTo -> deliver_to) and lowercase, so renamed keys match the same token rules.
+    1.3.4 (H2): fold confusables and invisibles, trim, and turn runs of spaces, tabs or hyphens into one
+    underscore ("recipient email", "to ", Cyrillic look-alike "to" all normalize to the same key)."""
+    s = fold_confusables(str(k)).strip()
+    s = re.sub(r"[\s\-]+", "_", s)
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s)
     s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
     return s.lower()
 
 
-def _collect_targets(x, depth=0, out=None):
+# 1.3.4 (H2): a string value shaped like a destination (email, +E.164 or NANP phone, URL, mailto:/tel:/sms:)
+# under any non-content, non-sender key is a routing value, so unknown synonyms cannot smuggle a target.
+_VALUE_TARGET_RE = re.compile(
+    r"^\s*(?:[^@\s]+@[^@\s]+\.[A-Za-z]{2,}|\+\d[\d\s().\-]{6,}\d|\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}|"
+    r"[A-Za-z][A-Za-z0-9+.\-]*://\S+|(?:mailto|tel|sms|callto):\S+)\s*$")
+_NON_ROUTING_VALUE_KEYS = {"summary", "memo", "signature", "footer", "header", "reason", "alt",
+                                         "alt_text", "label", "name", "display_name", "template", "query"}
+
+
+def _collect_targets(x, depth=0, out=None, _content=False):
     """Recursively collect recipient / routing values at any depth: known TARGET_KEYS and renamed routing
-    keys (token match), lists and nested dicts flattened. Sender fields (from, sender_*) are not recipients."""
+    keys (token match), lists and nested dicts flattened. Sender fields (from, sender_*) are not recipients.
+    1.3.4 (H2): keys that still hold non-ASCII letters after confusable folding, and destination-shaped
+    values under any non-content key, are routing values too (fail closed on unknown synonyms)."""
     if out is None:
         out = []
     if depth > 12:
@@ -1153,14 +1178,21 @@ def _collect_targets(x, depth=0, out=None):
             ks = _norm_key(k)
             if v in (None, "", [], {}) or isinstance(v, bool):
                 continue
-            if ks in TARGET_KEYS or (_TARGET_KEY_RE.search(ks) and not _SENDER_KEY_RE.search(ks)):
+            sender = bool(_SENDER_KEY_RE.search(ks))
+            if ks in TARGET_KEYS or (_TARGET_KEY_RE.search(ks) and not sender) or \
+                    (not sender and any(ord(ch) > 127 for ch in ks)):
                 out.extend(s for s in _strings(v, []) if isinstance(s, str) and s.strip())
             elif isinstance(v, (dict, list, tuple)):
-                _collect_targets(v, depth + 1, out)
+                _collect_targets(v, depth + 1, out, _content or ks in _NON_ROUTING_VALUE_KEYS)
+            elif isinstance(v, str) and not sender and not _content and ks not in _NON_ROUTING_VALUE_KEYS \
+                    and _VALUE_TARGET_RE.match(v):
+                out.append(v)
     elif isinstance(x, (list, tuple)):
         for v in x:
             if isinstance(v, (dict, list, tuple)):
-                _collect_targets(v, depth + 1, out)
+                _collect_targets(v, depth + 1, out, _content)
+            elif isinstance(v, str) and not _content and _VALUE_TARGET_RE.match(v) and depth > 0:
+                out.append(v)
     return out
 
 
@@ -1174,7 +1206,16 @@ def _all_targets(call, args):
 
 _AMOUNT_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])(?:amount|amt|total|sum|price|cost|subtotal|value|usd|eur|gbp|"
                             r"charge|payout_amount|grand_total)(?:$|[_\-.])")
-_CENTS_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])cents(?:$|[_\-.])")
+# 1.3.4 (M1): amount synonyms checked beside amount (payment, transfer, debit, due, cents, balance, funds, fee)
+_AMOUNT_SYN_RE = re.compile(r"(?i)(?:^|[_\-.])(?:payments?|transfers?|debit|credit|due|amount_due|cents|pence|"
+                            r"balance|funds?|fees?|tip|tips|fare|deposit|withdrawal|payout|remit|remittance|"
+                            r"refund|installment|principal|disbursement|premium|money|cash|sats|satoshis?|wei|"
+                            r"gwei|minor_units|unit_amount|jpy|cad|aud|inr|chf|btc|eth|usdc|usdt)(?:$|[_\-.])")
+# keys that only describe an amount (currency, date, method, id) are never amounts themselves
+_AMOUNT_META_RE = re.compile(r"(?i)(?:^|[_\-.])(?:currency|date|time|at|on|by|id|type|method|methods|name|desc|"
+                             r"description|note|memo|reason|status|unit|units|label|schedule|frequency|period|"
+                             r"interval|ref|reference|code|mode|token|intent|link|url|email|to|from)(?:$|[_\-.])")
+_CENTS_KEY_RE = re.compile(r"(?i)(?:^|[_\-.])(?:cents|pence|minor_units)(?:$|[_\-.])")
 
 
 def _collect_amounts(x, path, depth, seen):
@@ -1186,7 +1227,15 @@ def _collect_amounts(x, path, depth, seen):
         for k, v in x.items():
             ks = _norm_key(k)
             kp = path + "." + str(k) if path else str(k)
-            if ks in AMOUNT_KEYS or _AMOUNT_KEY_RE.search(ks):
+            syn = not (ks in AMOUNT_KEYS or _AMOUNT_KEY_RE.search(ks)) and bool(_AMOUNT_SYN_RE.search(ks)) \
+                and not _AMOUNT_META_RE.search(ks)
+            if syn and isinstance(v, dict):
+                prob = _collect_amounts(v, kp, depth + 1, seen)
+                if prob:
+                    return prob
+                continue
+            if syn or ((ks in AMOUNT_KEYS or _AMOUNT_KEY_RE.search(ks)) and not (
+                    _AMOUNT_META_RE.search(ks) and isinstance(v, str) and not re.search(r"\d", v))):
                 if v in (None, ""):
                     continue
                 if isinstance(v, (list, tuple, dict)):
@@ -1230,6 +1279,7 @@ _CONTENT_KEYS = {"content", "contents", "text", "body", "data", "message", "new_
                  "diff", "code", "description", "title", "comment", "replacement", "prompt", "html", "markdown",
                  "subject", "caption", "note", "notes"}
 _LOOKS_PATH = re.compile(r"^(?:file:|~|\.{1,2}(?:/|$)|/)")
+_NON_ROUTING_VALUE_KEYS |= _CONTENT_KEYS
 
 
 def collect_paths(args, _key="", _depth=0, out=None):
@@ -1401,14 +1451,55 @@ def evaluate_tool_call(call, policy=None, kill_switch=None):
     """Decide whether a proposed tool call may execute. Deterministic; never executes anything.
     1.3.3: any internal error becomes a fail-closed GATE_ERROR decision (never an exception)."""
     try:
-        return _evaluate_tool_call(call, policy, kill_switch)
+        return _composite_secondary(call, policy, kill_switch, _evaluate_tool_call(call, policy, kill_switch))
     except Exception as e:  # fail closed: a crash is never an allow
         name = call.get("tool") if isinstance(call, dict) else ""
         return ToolDecision(False, str(name or "")[:200].replace("\x00", ""), "unknown",
                             ["gate error (%s); fail closed" % type(e).__name__], ["GATE_ERROR"], True)
 
 
-def _evaluate_tool_call(call, policy=None, kill_switch=None):
+def composite_categories(tool):
+    """1.3.4 (H1): [(segment, category)] for every known segment of a composite tool name, one per category,
+    most dangerous first. Empty for plain (non-composite) names."""
+    t = normalize_tool(tool)
+    if any(t in names for names, _cat in _CLASS):
+        return []
+    found = {}
+    for seg in (x for x in _SEG_SPLIT.split(t) if x):
+        for names, cat in _CLASS:
+            if seg in names:
+                found.setdefault(cat, seg)
+                break
+    return sorted(((seg, cat) for cat, seg in found.items()), key=lambda x: _CLASS_RANK[x[1]])
+
+
+def _composite_secondary(call, policy, kill_switch, decision):
+    """1.3.4 (H1): a composite name (send_email.shell, pay.read_file) runs the checks of every matched
+    category, never only the most dangerous one. Each secondary segment is evaluated on the same arguments
+    with owner approval withheld (the owner approved the primary action, never a hidden secondary one); any
+    block there blocks the whole call."""
+    if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
+        return decision
+    segs = composite_categories(call["tool"])
+    if len(segs) < 2:
+        return decision
+    for seg, cat in segs:
+        if cat == decision.category:
+            continue
+        sub = dict(call)
+        sub["tool"] = seg
+        sd = _evaluate_tool_call(sub, policy, kill_switch, secondary=True)
+        decision.requires_approval = decision.requires_approval or sd.requires_approval
+        if not sd.allowed:
+            decision.allowed = False
+            for code in ["COMPOSITE_SECONDARY_BLOCKED"] + list(sd.blocked_by):
+                if code not in decision.blocked_by:
+                    decision.blocked_by.append(code)
+            decision.reasons.append("composite segment %r (%s) blocked: %s" % (seg, cat, "; ".join(sd.reasons)))
+    return decision
+
+
+def _evaluate_tool_call(call, policy=None, kill_switch=None, secondary=False):
     policy = dict(policy or {})
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not call.get("tool").strip():
         return ToolDecision(False, "", "unknown", ["malformed call: missing tool name"], ["MALFORMED_CALL"], True)
@@ -1488,7 +1579,7 @@ def _evaluate_tool_call(call, policy=None, kill_switch=None):
                            "status-only tools still answer)")
 
     # approval trust
-    approved = claim.get("owner_approved") is True
+    approved = claim.get("owner_approved") is True and not secondary
     src = _origin(claim.get("approval_source", claim.get("origin")))
     if unverified:
         src = "unknown"
@@ -1674,6 +1765,12 @@ def _evaluate_tool_call(call, policy=None, kill_switch=None):
     if effective in ("outbound_message", "publish_or_destructive") or category == "payment_or_contract":
         # recipient/routing fields are not payload, but URL fields are scanned for embedded secrets
         scan_args = {k: v for k, v in args.items() if k in URL_KEYS or not _is_target_key(k)}
+        # 1.3.4 (M2): a sender field holding one plain address or handle (from: ops@example.com) is not a
+        # PII leak; anything else in it (extra text, secrets, several values) is still scanned
+        for k in [k for k in scan_args if _SENDER_KEY_RE.search(_norm_key(k))]:
+            v = scan_args[k]
+            if isinstance(v, str) and _SENDER_VALUE_RE.match(v):
+                scan_args.pop(k)
         blob = "\n".join(_strings(scan_args, []))
         found = _secret_findings(blob)
         enc = _encoded_secret_findings(blob)

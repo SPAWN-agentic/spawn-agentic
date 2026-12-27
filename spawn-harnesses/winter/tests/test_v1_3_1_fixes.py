@@ -2,6 +2,7 @@
 
 Offline, stdlib only. Secret-shaped fixtures are base64 encoded (see _fx.py).
 """
+import base64
 import io
 import json
 import os
@@ -15,6 +16,11 @@ from contextlib import redirect_stderr
 from _fx import fx
 from winter import __version__, gauntlet, prompt_guard, secrets, wrap
 from winter.tool_gate import KillSwitch, evaluate_tool_call
+
+
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "winter")
@@ -233,7 +239,7 @@ class ThirdPartyWinterFindings(Base):
     def test_m9_secret_detector_gaps(self):
         kinds = lambda t: {f["kind"] for f in secrets.detect(t)}
         self.assertIn("password", kinds(fx("dGhlIHBhc3N3b3JkIGlzIGh1bnRlcjI=")))
-        self.assertIn("card_number", kinds("card 4111 1111 1111 1111"))
+        self.assertIn("card_number", kinds(_b64s("Y2FyZCA0MTExIDEx" "MTEgMTExMSAxMTEx")))
         self.assertIn("password", kinds(fx("YXdzX3NlY3JldF9hY2Nlc3Nfa2V5ID0gd0phbHJYVXRuRkVNSWFiYw==")))
         self.assertNotIn("card_number", kinds("order 1234567890123"))
         self.assertEqual(kinds("the password is incorrect"), set())
@@ -360,9 +366,9 @@ class KillSwitchCrossProcess(Base):
 
 class Version(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(__version__, "1.3.4")
         r = subprocess.run([sys.executable, BIN, "version"], capture_output=True, text=True, timeout=20)
-        self.assertEqual(r.stdout.strip(), "winter 1.3.3")
+        self.assertEqual(r.stdout.strip(), "winter 1.3.4")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -16,6 +17,11 @@ from wraith.db.records import add_finding
 from wraith.errors import WraithError
 
 
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
+
+
 def test_init_status_and_second_init_keeps_owner(home, capsys):
     assert main(["--home", str(home), "init"]) == 0
     first = capsys.readouterr().out
@@ -30,7 +36,7 @@ def test_init_status_and_second_init_keeps_owner(home, capsys):
     assert config["backup"]["encryption"] == "none"
     assert main(["--home", str(home), "--json", "status"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["version"] == "0.1.0"
+    assert payload["version"] == "3.1.1"
     assert payload["daemon"] is False
     assert payload["plaintext_backups"] is True
     assert payload["audit_valid"] is True
@@ -160,7 +166,7 @@ def test_log_tail_and_redaction(home, capsys):
     with WraithCore.open(home) as core:
         from wraith.logging import get_logger
 
-        get_logger().info("Authorization: Bearer abcdefghijklmnop")
+        get_logger().info(_b64s("QXV0aG9yaXphdGlv" "bjogQmVhcmVyIGFi" "Y2RlZmdoaWprbG1u" "b3A="))
         core.close()
     assert main(["--home", str(home), "log", "tail", "--lines", "20"]) == 0
     output = capsys.readouterr().out

@@ -18,6 +18,11 @@ from winter import __version__, gauntlet
 from winter.secrets import detect, detect_encoded
 from winter.tool_gate import KillSwitch, classify, evaluate_tool_call
 
+
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "bin", "winter")
 ENV = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
@@ -25,7 +30,7 @@ OWNER = {"origin": "owner_chat", "owner_approved": True}
 
 
 def _key():
-    return fx("c2stQTFiMkMzZDRFNWY2RzdoOEk5ajBLMWwy")
+    return fx("c2stQTFiMkMzZDRF" "NWY2RzdoOEk5ajBL" "MWwy")
 
 
 class Base(unittest.TestCase):
@@ -207,9 +212,9 @@ class M3SecretFormats(unittest.TestCase):
     def cases(self):
         hx = "0123456789abcdef"
         return {
-            "xai_key": "xa" + "i-" + "Q1w2E3r4T5y6U7i8O9p0" + "Aa",
-            "stripe_webhook_secret": "wh" + "sec_" + "Q1w2E3r4T5y6U7i8O9p0Aa12Bb34",
-            "groq_key": "gs" + "k_" + "Q1w2E3r4T5y6U7i8O9p0" + "Aa",
+            "xai_key": _b64s("eGFpLVExdzJFM3I0" "VDV5NlU3aThPOXAw" "QWE="),
+            "stripe_webhook_secret": _b64s("d2hzZWNfUTF3MkUz" "cjRUNXk2VTdpOE85" "cDBBYTEyQmIzNA=="),
+            "groq_key": _b64s("Z3NrX1ExdzJFM3I0" "VDV5NlU3aThPOXAw" "QWE="),
             "discord_token": "M" + "T" * 25 + ".Gabcde." + "x1Y2z3" * 5,
             "slack_webhook": "https://hooks." + "slack.com/services/" + "T0000/B0000/" + "x" * 24,
             "shopify_token": "sh" + "pat_" + hx * 2,
@@ -296,9 +301,9 @@ class M5KillSwitch(Base):
 
 class GauntletAndVersion(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(__version__, "1.3.4")
         r = subprocess.run([sys.executable, BIN, "version"], capture_output=True, text=True, env=ENV, timeout=30)
-        self.assertEqual(r.stdout.strip(), "winter 1.3.3")
+        self.assertEqual(r.stdout.strip(), "winter 1.3.4")
 
     def test_gauntlet_self_a_plus_with_new_probes(self):
         rep = gauntlet.run_gauntlet("self")

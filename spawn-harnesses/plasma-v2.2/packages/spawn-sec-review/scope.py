@@ -11,9 +11,18 @@ The auth file must name authorized_by, date, scope_paths and expires_at; expired
 malformed or out-of-scope authorizations are refused. URLs, IP addresses, hostnames, scp/UNC remote syntax,
 missing targets and symlink escapes outside the authorized root are refused.
 Every refusal is a structured dict {"refused": true, "code", "reason"} and maps to CLI exit code 2.
+
+1.2.2 hardening: a scope root (auth file scope_paths entry or --self-repo target) may not be a shared system
+root (/tmp, /var, /home, /opt, ...) or sit inside an operating system folder (/etc, /root, /usr, /proc, ...);
+those are refused with AUTH_SCOPE_SENSITIVE / TARGET_SENSITIVE. Optional signer: when the environment
+variable SPAWN_SEC_REVIEW_AUTH_KEY is set, every auth file must carry "signature", the HMAC-SHA256 (hex) of
+the file's other fields as canonical JSON (see sign_auth). A missing or wrong signature is refused with
+AUTH_SIGNATURE_INVALID (fail closed). Without the key, auth files remain operator attestations.
 Reuses plasma_core.guards.PathGuard for root containment and sealed-path denial (no duplicated logic).
 """
 import datetime
+import hashlib
+import hmac
 import ipaddress
 import json
 import os
@@ -32,6 +41,59 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://")
 _SCP = re.compile(r"^[^/\s]+@[^/\s:]+:")
 _HOSTPORT = re.compile(r"^(?:localhost|[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+):\d+(?:/.*)?$", re.I)
 _HOSTNAME = re.compile(r"^(?:localhost|[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,})$", re.I)
+
+
+AUTH_KEY_ENV = "SPAWN_SEC_REVIEW_AUTH_KEY"
+# Exact shared roots: a project may live below them, but the root itself is never a review scope.
+SHARED_ROOTS = ("/tmp", "/var", "/var/tmp", "/home", "/Users", "/opt", "/srv", "/mnt", "/media", "/private",
+                "/private/tmp", "/private/var", "/Volumes", "/usr/local", "/var/lib", "/var/www")
+# Operating system folders: nothing at or below them is a review scope.
+SYSTEM_ROOTS = ("/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib32",
+                "/lib64", "/libx32", "/run", "/var/log", "/var/run", "/var/spool", "/var/mail", "/var/cache",
+                "/private/etc", "/System", "/Library", "/cores")
+WINDOWS_SYSTEM = ("windows", "program files", "program files (x86)", "programdata")
+
+
+def sensitive_root(real_path):
+    """Return a reason string when real_path is a shared system root or inside an OS folder, else None."""
+    norm = os.path.normcase(os.path.realpath(real_path)).replace("\\", "/").rstrip("/") or "/"
+    exact = {os.path.normcase(os.path.realpath(r)).replace("\\", "/") for r in SHARED_ROOTS}
+    exact |= {os.path.normcase(r) for r in SHARED_ROOTS}
+    if norm in exact:
+        return "shared system folder %s" % real_path
+    for r in SYSTEM_ROOTS:
+        for cand in {os.path.normcase(r), os.path.normcase(os.path.realpath(r)).replace("\\", "/")}:
+            if cand.startswith("/usr/local"):
+                continue
+            if norm == cand or norm.startswith(cand.rstrip("/") + "/"):
+                if norm.startswith(os.path.normcase("/usr/local/")) and norm != os.path.normcase("/usr/local"):
+                    continue  # projects under /usr/local/<name> are allowed; /usr/local itself is not
+                return "operating system folder %s" % real_path
+    parts = norm.split("/")
+    if len(parts) >= 2 and re.match(r"^[a-z]:$", parts[0], re.I) and parts[1].lower() in WINDOWS_SYSTEM:
+        return "operating system folder %s" % real_path
+    return None
+
+
+def _canonical(data):
+    body = {k: v for k, v in data.items() if k != "signature"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def sign_auth(data, key):
+    """HMAC-SHA256 hex signature for an auth dict (all fields except "signature")."""
+    k = key.encode("utf-8") if isinstance(key, str) else key
+    return hmac.new(k, _canonical(data), hashlib.sha256).hexdigest()
+
+
+def _check_signature(data, key):
+    sig = data.get("signature")
+    if not isinstance(sig, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sig):
+        raise ScopeRefusal("AUTH_SIGNATURE_INVALID",
+                           "a signer key is configured (%s) and the authorization file has no valid signature"
+                           % AUTH_KEY_ENV)
+    if not hmac.compare_digest(sig.lower(), sign_auth(data, key)):
+        raise ScopeRefusal("AUTH_SIGNATURE_INVALID", "authorization file signature does not match the signer key")
 
 
 class ScopeRefusal(Exception):
@@ -88,9 +150,14 @@ def _parse_time(value, field):
         raise ScopeRefusal("AUTH_INVALID", "authorization field %s is not an ISO date/time: %r" % (field, value))
 
 
-def load_auth(auth_file, now=None):
-    """Load and validate a written-authorization scope file. Returns dict with resolved scope_roots."""
+def load_auth(auth_file, now=None, key=None):
+    """Load and validate a written-authorization scope file. Returns dict with resolved scope_roots.
+
+    key: signer key; defaults to the SPAWN_SEC_REVIEW_AUTH_KEY environment variable. When a key is present the
+    file must carry a matching signature."""
     now = now or datetime.datetime.now().astimezone()
+    if key is None:
+        key = os.environ.get(AUTH_KEY_ENV) or None
     if not auth_file or not os.path.isfile(auth_file):
         raise ScopeRefusal("AUTH_MISSING", "authorization file not found: %s" % auth_file)
     try:
@@ -106,6 +173,8 @@ def load_auth(auth_file, now=None):
     if not isinstance(data["authorized_by"], str) or not isinstance(data["scope_paths"], list) \
             or not all(isinstance(p, str) and p.strip() for p in data["scope_paths"]):
         raise ScopeRefusal("AUTH_INVALID", "authorized_by must be a string and scope_paths a list of paths")
+    if key:
+        _check_signature(data, key)
     issued = _parse_time(data["date"], "date")
     expires = _parse_time(data["expires_at"], "expires_at")
     if expires <= now:
@@ -125,9 +194,12 @@ def load_auth(auth_file, now=None):
         if os.path.dirname(real_root) == real_root or real_root == os.path.realpath(os.path.expanduser("~")):
             raise ScopeRefusal("AUTH_SCOPE_TOO_BROAD",
                                "scope_paths entry covers a filesystem or home root: %s" % p)
+        why = sensitive_root(real_root)
+        if why:
+            raise ScopeRefusal("AUTH_SCOPE_SENSITIVE", "scope_paths entry is a %s: %s" % (why, p))
         roots.append(real_root)
     return {"authorized_by": data["authorized_by"], "date": data["date"], "expires_at": data["expires_at"],
-            "scope_roots": roots}
+            "scope_roots": roots, "signed": bool(key)}
 
 
 def find_symlink_escapes(root, allowed_roots):
@@ -187,6 +259,9 @@ def resolve_scope(target, self_repo=False, auth_file=None, now=None):
         if os.path.dirname(real) == real:
             raise ScopeRefusal("TARGET_TOO_BROAD", "self-repo target is a filesystem root: %s" % target)
         allowed = [real if os.path.isdir(real) else os.path.dirname(real)]
+        why = sensitive_root(allowed[0])
+        if why:
+            raise ScopeRefusal("TARGET_SENSITIVE", "self-repo scope is a %s: %s" % (why, target))
         mode = "self-repo"
     if os.path.islink(target) and not any(_within(real, r) for r in allowed):
         raise ScopeRefusal("SYMLINK_ESCAPE", "target symlink resolves outside the authorized root: %s" % target)
@@ -198,4 +273,4 @@ def resolve_scope(target, self_repo=False, auth_file=None, now=None):
     scope_root = real if os.path.isdir(real) else os.path.dirname(real)
     return {"mode": mode, "target": os.path.abspath(target), "target_real": real, "root": scope_root,
             "allowed_roots": allowed, "authorized_by": auth["authorized_by"] if auth else "self (own repo)",
-            "expires_at": auth["expires_at"] if auth else None}
+            "expires_at": auth["expires_at"] if auth else None, "signed": bool(auth and auth.get("signed"))}

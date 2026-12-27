@@ -36,12 +36,12 @@ class LiteFixes222(unittest.TestCase):
         r = lr.LiteRunner(self.root, allowed_commands=["echo", PY], require_json=False)
         r.run_command(["echo", "hi"])
         self.assertEqual(r.finalize("All done and verified.")["status"], "GATE_FAIL")
-        r.run_command([PY, "-c", "print('checked')"])
+        r.run_command([PY, "-m", "unittest", "-h"])  # v2.2.3: the check must be a test, build or lint run
         self.assertEqual(r.finalize("All done and verified.")["status"], "PASS")
 
     def test_prompt_version(self):
         with open(os.path.join(PKG, "prompt.txt"), encoding="utf-8") as f:
-            self.assertTrue(f.readline().startswith("SPAWN|(lite) v2.2.2"))
+            self.assertTrue(f.readline().startswith("SPAWN|(lite) v2.2.3"))
 
 
 if __name__ == "__main__":
