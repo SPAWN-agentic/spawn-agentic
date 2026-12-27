@@ -27,6 +27,10 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 | [spawn-lite](spawn-harnesses/spawn-lite/) | v2.2.2 | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
 | [winter](spawn-harnesses/winter/) | v1.3.3 | Standalone red-team smoke-test and security-review package for AI agents. Zero external network calls, deterministic smoke checks, and a static security scanner. MIT licensed. See [spawn-harnesses/winter/README.md](spawn-harnesses/winter/README.md). |
 
+## WRAITH
+
+[wraith/](wraith/) holds WRAITH V3.1 (CAT Harness), a private, local security monitor for one owner's own computer. Code answers exact commands, and an optional small local model explains results. Checks only report until the owner grants them and arms a response. Setup, usage, and tests are in [wraith/README.md](wraith/README.md).
+
 ## Bots
 
 [bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), and [iterative-calibration](bots/iterative-calibration/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture` and `spreadsheet-cleanup` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).

@@ -1,0 +1,9 @@
+"""WRAITH: a local foundation for one owner's cybersecurity notes.
+
+Security behavior in this package does not call a model and does not use the
+network. The optional AI analyst (wraith.ai, phases 1 and 2) runs a local
+llama.cpp server on 127.0.0.1 only, on request, with read-only tools. The monitor is an opt-in foreground process. It only runs checks the
+owner has granted, and those checks do not change the machine.
+"""
+
+__version__ = "0.1.0"
