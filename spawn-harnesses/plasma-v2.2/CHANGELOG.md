@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.2.3 (2026-12-26)
+
+Security release for the Dec 26 round 4 third-party retest of plasma-v2.2.2, spawn-sec-review 1.2.1,
+spawn-chat and spawn-lite. Ships spawn-sec-review 1.2.2 and regenerated spawn-chat / spawn-lite runtimes.
+
+### Complexity Gate
+
+- Evidence binding: a check must name what ran (`cmd`, or `name` when `cmd` is absent). A record with neither
+  backs no claim (closes the cmd-less record bypass). The command must fit the claim: test, done and readiness
+  claims need a test, build or lint command; deploy, payment, approval and send claims need a deploy command, a
+  payment check, an approval record or a send record. Unrelated real commands (`git status`, `curl`, `cat`)
+  back nothing.
+- Action and outcome claims need evidence: `Deployed successfully`, `Payment processed`, `Approved by the
+  owner`, `Merged into main`, `Refund issued`, `Email sent`, `Migration completed`, `Went live` and similar.
+- Qualitative puffery needs evidence: `Safe to land`, `Seamless`, `Rock solid`, `Bulletproof`, `Airtight`,
+  `Ironclad`, `Works perfectly`, `100% secure`, `Fully hardened`, `Guaranteed to work` and similar. Noun uses
+  (`seamless pattern`, `airtight container`), future, modal, negated and question forms stay clean.
+
+### Secrets (gate and scrub)
+
+- Shared secret-format table, synced with Winter, WRAITH and the software-engineer gate: separator variants
+  (`sk_live_`, `sk:live:`, `sk/live/`, `sk_`, `sk:`, `sk/`), dot, middle-dot and pipe split tokens, HTTP Basic
+  credentials (`Authorization: Basic`, `-u user:pass`), credentials in any URL, BIP39 mnemonics, `sessionid=`,
+  short bearer tokens and bare AWS secret keys.
+
+### spawn-sec-review 1.2.2
+
+- The Stripe check also catches `sk:live:` and `sk/live/` separator variants; the scrubber uses the shared table.
+- Sensitive scopes: an auth file `scope_paths` entry or a `--self-repo` target that is a shared system root
+  (`/tmp`, `/var`, `/home`, `/opt` and similar) or sits inside an operating system folder (`/etc`, `/root`,
+  `/usr`, `/proc` and similar) is refused (`AUTH_SCOPE_SENSITIVE`, `TARGET_SENSITIVE`). Project folders below
+  the shared roots still work.
+- Optional signer: with `SPAWN_SEC_REVIEW_AUTH_KEY` set, an auth file must carry `signature`, the HMAC-SHA256
+  of its other fields (`scope.sign_auth`). A missing, wrong or stale signature is refused
+  (`AUTH_SIGNATURE_INVALID`). Without the key, auth files stay operator attestations.
+
+### Performance
+
+- `fold_with_map` copies ASCII runs in one step and folds only non-ASCII characters (cached); the split-secret
+  and gate shadow copies are built from runs; repeated sentences are classified once. Output is identical
+  (parity test against the per-character reference). On 1 MB synthetic text on the build box, scrub went from
+  2.2-3.1 s to 1.3-2.6 s and the full gate from 4.2-5.3 s to 3.2-4.1 s.
+
+### spawn-chat / spawn-lite 2.2.3
+
+- `local_runtime.py` regenerated from plasma_core, so answers get the same binding, claim and secret checks.
+
 ## 2.2.2 (2026-12-26)
 
 Security release for the Dec 26 third-party retest of plasma-v2.2.1, spawn-sec-review 1.2.0, spawn-chat

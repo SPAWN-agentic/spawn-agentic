@@ -2,6 +2,7 @@
 
 Secret-shaped fixtures are assembled at runtime from harmless pieces; nothing here is a real credential.
 """
+import base64
 import os
 import shutil
 import subprocess
@@ -19,6 +20,11 @@ for _p in (ROOT, HERE, SR):
 from plasma_core import __version__  # noqa: E402
 from plasma_core.complexity_gate import run_complexity_gate  # noqa: E402
 from plasma_core.guards import scrub  # noqa: E402
+
+
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
 
 NO_EV = {"files": {}, "checks": []}
 ENV = dict(os.environ, PYTHONPATH=ROOT, PYTHONDONTWRITEBYTECODE="1")
@@ -48,7 +54,7 @@ class ExtensionlessPaths(unittest.TestCase):
 
 class SplitAndNewSecrets(unittest.TestCase):
     def test_split_stripe_key_scrubbed(self):
-        body = "sk" + "_live_" + "51H7abcdEFGHijklMNOP" + "qrst"
+        body = _b64s("c2tfbGl2ZV81MUg3" "YWJjZEVGR0hpamts" "TU5PUHFyc3Q=")
         for sep in (" ", "\n", "\u200b"):
             clean, found = scrub("key: " + body[:8] + sep + body[8:])
             self.assertIn("stripe_key", {f["kind"] for f in found}, repr(sep))
@@ -56,7 +62,7 @@ class SplitAndNewSecrets(unittest.TestCase):
 
     def test_new_shapes(self):
         cases = {
-            "stripe_webhook_secret": "wh" + "sec_" + "AbCdEfGh12345678IjKlMnOp",
+            "stripe_webhook_secret": _b64s("d2hzZWNfQWJDZEVm" "R2gxMjM0NTY3OElq" "S2xNbk9w"),
             "password_prose": "the password is " + "hunterhunter",
             "iban": "GB82" + " WEST" + " 1234 5698 7654 32",
             "card_number": "4111" + ".1111.1111.1111",
@@ -119,8 +125,9 @@ class EvidenceBinding(unittest.TestCase):
         for cmd in ("python3 -m unittest", "pytest -q", "make test", "echo start && pytest"):
             ev = {"files": {}, "checks": [{"cmd": cmd, "exit_code": 0}]}
             self.assertNotIn("verification_present", failed("All done and verified.", ev), cmd)
-        self.assertNotIn("verification_present", failed("All done and verified.",
-                                                         {"files": {}, "checks": [{"exit_code": 0}]}))
+        # v2.2.3: a record with no cmd and no name no longer backs a claim (round 4 cmd-less bypass)
+        self.assertIn("verification_present", failed("All done and verified.",
+                                                      {"files": {}, "checks": [{"exit_code": 0}]}))
 
 
 class SecReviewOutFifo(unittest.TestCase):
@@ -158,8 +165,8 @@ class SecReviewOutFifo(unittest.TestCase):
 class Versions(unittest.TestCase):
     def test_versions(self):
         import reviewer
-        self.assertEqual(__version__, "2.2.2")
-        self.assertEqual(reviewer.VERSION, "1.2.1")
+        self.assertEqual(__version__, "2.2.3")
+        self.assertEqual(reviewer.VERSION, "1.2.2")
 
 
 if __name__ == "__main__":

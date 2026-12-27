@@ -35,7 +35,7 @@ class ChatFixes222(unittest.TestCase):
 
     def test_prompt_version(self):
         with open(os.path.join(PKG, "prompt.txt"), encoding="utf-8") as f:
-            self.assertTrue(f.readline().startswith("SPAWN|(chat) v2.2.2"))
+            self.assertTrue(f.readline().startswith("SPAWN|(chat) v2.2.3"))
 
 
 if __name__ == "__main__":

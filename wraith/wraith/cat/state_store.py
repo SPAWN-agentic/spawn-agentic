@@ -17,7 +17,7 @@ Rules:
 * lines WRAITH manages are "key = value" inside [SYSTEM], [POSTURE], [RECENT_CHECKS];
   only those exact keys are rewritten, everything else (comments, custom sections,
   custom lines, all of [OWNER_NOTES]) is kept byte for byte;
-* notes are appended, never rewritten;
+* notes are appended, never rewritten; only the newest MAX_NOTES per section are kept;
 * every write is scrubbed for plain, homoglyph, percent-encoded, and split secrets
   and saved atomically (temp file + replace).
 """
@@ -200,6 +200,10 @@ class StateStore:
         while insert > start and not lines[insert - 1].strip():
             insert -= 1
         lines.insert(insert, line)
+        start, end = self._bounds(lines, section)
+        notes = [i for i in range(start, end) if lines[i].startswith("- ")]
+        for i in reversed(notes[:max(0, len(notes) - MAX_NOTES)]):
+            del lines[i]  # V3.1.1: keep the newest MAX_NOTES notes per section
         self._write(lines)
         return line, found
 

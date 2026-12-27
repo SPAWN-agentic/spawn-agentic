@@ -23,9 +23,9 @@ APPR = {"origin": "owner_chat", "owner_approved": True, "approval_source": "owne
 
 class Version12(unittest.TestCase):
     def test_version_is_1_2_0(self):
-        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(__version__, "1.3.4")
         rep = sandbox.run_suite()
-        self.assertEqual(rep["version"], "1.3.3")
+        self.assertEqual(rep["version"], "1.3.4")
         self.assertTrue(rep["all_passed"], [s for s in rep["scenarios"] if not s["passed"]])
 
 

@@ -6,8 +6,8 @@ an AI answer, from the code router or from the model, goes through finalize():
 1. strip tool-call markup (<tool>, <tool_call>, bare JSON calls) and
    chat-template tokens such as <|im_end|>;
 2. drop consecutive duplicate lines (reply loops);
-3. scrub plain, homoglyph, percent-encoded URL, and split secrets via
-   hooks patterns, wraith.redact, and optional external guard hooks.
+3. scrub plain, homoglyph, percent-encoded URL, split, and dot-split secrets via
+   the shared format table, wraith.redact, and optional external guard hooks.
 
 StopGuard stops an ask loop when the same error shows up twice or a step or
 time budget runs out. LoopDetector stops a streaming reply that repeats itself,
@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import time
 
+from wraith.cat.secret_formats import SHARED_SECRETS, dot_split_spans
 from wraith.redact import redact
 from wraith.textnorm import INVISIBLE_RE, JOINER_RE, fold_with_map
 
@@ -35,8 +36,15 @@ SECRETS = [
     ("password", r"(?i)\b(?:password|passwd|pwd|passphrase|secret|api[_-]?key|token)\b\s*[:=]\s*\S+"),
     ("email", r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
 ]
+# V3.1.1: every token format in the shared table (xai-, gsk_, sk_live_ and the rest); PII kinds stay as above
+_PII_KINDS = {"password", "password_prose", "card_number", "iban", "phone", "ssn", "email"}
+_HAVE = {kind for kind, _ in SECRETS}
+SECRETS[-2:-2] = [(k, p) for k, p in SHARED_SECRETS if k not in _HAVE and k not in _PII_KINDS]
 _SECRETS = [(kind, re.compile(pattern)) for kind, pattern in SECRETS]
-_SPLIT_KINDS = frozenset({"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "canary"})
+_SPLIT_KINDS = frozenset({"openai_key", "github_token", "slack_token", "aws_key", "google_key", "jwt", "canary",
+                          "stripe_key", "stripe_webhook_secret", "gitlab_token", "npm_token", "huggingface_token",
+                          "digitalocean_token", "xai_key", "groq_key", "linear_key", "cloudflare_token",
+                          "shopify_token", "square_token", "sk_key_variant", "pypi_token", "mailgun_key"})
 CHAT_TOKENS = re.compile(r"<\|(?:im_end|im_start|endoftext|eot_id|end)\|>")
 
 
@@ -110,6 +118,11 @@ def scrub(text: str, allow_emails: tuple[str, ...] = ()) -> tuple[str, list[dict
 
         text = pattern.sub(replace, text)
     text = _scrub_folded_and_split(text, allowed, found)
+    for st, en, kind in sorted(dot_split_spans(text), key=lambda x: x[0], reverse=True):
+        if "[REDACTED" in text[st:en]:
+            continue
+        found[kind] = found.get(kind, 0) + 1
+        text = text[:st] + f"[REDACTED:{kind}]" + text[en:]
     second = redact(text)
     if second != text:
         found["redact"] = found.get("redact", 0) + 1

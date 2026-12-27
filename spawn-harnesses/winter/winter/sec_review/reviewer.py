@@ -13,7 +13,7 @@ from . import deps as deps_mod
 from . import scope as scope_mod
 
 TOOL = "winter-scan"
-VERSION = "1.3.3"
+VERSION = "1.3.4"
 SCHEMA_VERSION = "1.1"
 
 

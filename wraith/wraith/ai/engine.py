@@ -17,7 +17,7 @@ from pathlib import Path
 from wraith.ai.guard import LoopDetector
 from wraith.ai.net import LOOPBACK, UrllibTransport, free_port, loopback_url
 from wraith.ai.settings import AISettings, ai_dir, model_path, server_path
-from wraith.ai.verify import verify_model
+from wraith.ai.verify import sha256_file, verify_model
 from wraith.errors import WraithError
 
 IDLE = "idle"
@@ -109,6 +109,14 @@ class LlamaEngine:
                     f"llama-server not found at {server}. Put a no-AVX CPU build of "
                     "llama.cpp there, or set ai.server in config."
                 )
+            if self.settings.server_sha256:
+                actual = sha256_file(server)
+                if actual != self.settings.server_sha256:
+                    self._set(ERROR, "llama-server hash mismatch")
+                    raise WraithError(
+                        f"llama-server hash mismatch: expected {self.settings.server_sha256[:16]}..., "
+                        f"got {actual[:16]}... The server was NOT started."
+                    )
             model = model_path(self.home, profile)
             self._set(LOADING, f"verifying {model.name}")
             try:

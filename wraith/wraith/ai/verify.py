@@ -1,8 +1,9 @@
 """Model file verification. A model loads only when its SHA-256 matches config.
 
-Hashing a multi-gigabyte file on slow eMMC takes minutes, so a verified hash
-is cached in ``<data dir>/ai/verified.json`` keyed by absolute path, size and
-modification time. Any change to size or mtime forces a fresh hash.
+V3.1.1: the full SHA-256 is computed on every load. Size and modification time
+can be restored after a file is swapped, so they are never trusted in place of
+the hash. ``<data dir>/ai/verified.json`` keeps a record of the last verified
+hash per path for status displays only; it never skips hashing.
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ def _save_cache(ai_home: Path, data: dict) -> None:
 
 
 def verify_model(path: Path, expected: str, ai_home: Path, *, hasher=sha256_file) -> dict:
-    """Return {"sha256", "cached"} or raise WraithError. Never loads on doubt."""
+    """Return {"sha256", "cached"} or raise WraithError. Hashes the whole file on every call;
+    "cached" is always False and kept for callers that read it."""
     expected = (expected or "").strip().lower()
     if not expected:
         raise WraithError(
@@ -69,14 +71,6 @@ def verify_model(path: Path, expected: str, ai_home: Path, *, hasher=sha256_file
         raise WraithError(f"model path is not a file: {path}")
     key = str(path.resolve())
     cache = _load_cache(ai_home)
-    entry = cache.get(key)
-    if (
-        isinstance(entry, dict)
-        and entry.get("size") == stat.st_size
-        and entry.get("mtime_ns") == stat.st_mtime_ns
-        and entry.get("sha256") == expected
-    ):
-        return {"sha256": expected, "cached": True}
     actual = hasher(path)
     if actual != expected:
         cache.pop(key, None)

@@ -22,18 +22,20 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 | Package | Version | What it is |
 |---|---|---|
-| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2.2 | The SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, `spawn-sec-review` 1.2.1, and five Galaxy mechanics. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
-| [spawn-chat](spawn-harnesses/spawn-chat/) | v2.2.2 | Standalone conversational harness for general or weaker chat models. See [spawn-harnesses/spawn-chat/README.md](spawn-harnesses/spawn-chat/README.md). |
-| [spawn-lite](spawn-harnesses/spawn-lite/) | v2.2.2 | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
-| [winter](spawn-harnesses/winter/) | v1.3.3 | Standalone red-team smoke-test and security-review package for AI agents. Zero external network calls, deterministic smoke checks, and a static security scanner. MIT licensed. See [spawn-harnesses/winter/README.md](spawn-harnesses/winter/README.md). |
+| [plasma-v2.2](spawn-harnesses/plasma-v2.2/) | v2.2.3 | The SPAWN\|plasma harness: `plasma_core`, the Complexity Gate, `spawn-sec-review` 1.2.2, and five Galaxy mechanics. Setup and self-check are in [spawn-harnesses/plasma-v2.2/README.md](spawn-harnesses/plasma-v2.2/README.md). |
+| [spawn-chat](spawn-harnesses/spawn-chat/) | v2.2.3 | Standalone conversational harness for general or weaker chat models. See [spawn-harnesses/spawn-chat/README.md](spawn-harnesses/spawn-chat/README.md). |
+| [spawn-lite](spawn-harnesses/spawn-lite/) | v2.2.3 | Standalone ultra-light harness around a small or weak model. See [spawn-harnesses/spawn-lite/README.md](spawn-harnesses/spawn-lite/README.md). |
+| [winter](spawn-harnesses/winter/) | v1.3.4 | Standalone red-team smoke-test and security-review package for AI agents. Zero external network calls, deterministic smoke checks, and a static security scanner. MIT licensed. See [spawn-harnesses/winter/README.md](spawn-harnesses/winter/README.md). |
 
 ## WRAITH
 
-[wraith/](wraith/) holds WRAITH V3.1 (CAT Harness), a private, local security monitor for one owner's own computer. Code answers exact commands, and an optional small local model explains results. Checks only report until the owner grants them and arms a response. Setup, usage, and tests are in [wraith/README.md](wraith/README.md).
+[wraith/](wraith/) holds WRAITH V3.1.1 (CAT Harness), a private, local security monitor for one owner's own computer. Code answers exact commands, and an optional small local model explains results. Checks only report until the owner grants them and arms a response. Setup, usage, and tests are in [wraith/README.md](wraith/README.md).
 
 ## Bots
 
 [bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), [iterative-calibration](bots/iterative-calibration/SKILL.md), and [software-engineer](bots/software-engineer/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture`, `spreadsheet-cleanup`, and `software-engineer` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).
+
+[software-engineer](bots/software-engineer/SKILL.md) is v1.1.1. Its `scripts/swe_gate.py` is a standard-library security and verification gate: AST checks with alias tracking, the shared secret-format table, `.git` skipped by default, and `--exclude`, `--allow` and `--allowlist` for fixture folders while the default scan stays strict.
 
 ## Install
 

@@ -50,7 +50,7 @@ class TestSchema(LiteCase):
 class TestEvidenceAndGate(LiteCase):
     def test_pass_with_real_evidence(self):
         r = self.runner()
-        out = r.run('{"answer": "Checked app.py: tests pass."}', [[PY, "-c", "print('3 passed')"]])
+        out = r.run('{"answer": "Checked app.py: tests pass."}', [[PY, "-m", "unittest", "-h"]])
         self.assertEqual(out["status"], "PASS", out)
         self.assertEqual(out["evidence"]["passed_checks"], 1)
 
@@ -69,7 +69,7 @@ class TestEvidenceAndGate(LiteCase):
 
     def test_secret_scrubbed(self):
         _fx = lambda s: base64.b64decode(s.encode("ascii")).decode("ascii")
-        fake_k = _fx("c2stYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4")
+        fake_k = _fx("c2stYWJjZGVmZ2hp" "amtsbW5vcHFyc3R1" "dnd4")
         out = self.runner().run("Your key is " + fake_k)
         self.assertNotIn(fake_k, out["answer"])
         self.assertEqual(out["status"], "GATE_FAIL")

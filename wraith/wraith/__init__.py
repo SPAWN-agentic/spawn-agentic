@@ -6,4 +6,4 @@ llama.cpp server on 127.0.0.1 only, on request, with read-only tools. The monito
 owner has granted, and those checks do not change the machine.
 """
 
-__version__ = "0.1.0"
+__version__ = "3.1.1"

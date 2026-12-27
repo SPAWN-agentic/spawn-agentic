@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import re
@@ -17,6 +18,11 @@ from wraith.ai.guard import LoopDetector, finalize
 from wraith.ai.settings import AISettings, ModelProfile
 from wraith.core.lifecycle import WraithCore
 from wraith.laptopopt import ConfirmationBook, Optimizer
+
+
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_BYTES = b"GGUF fake model for tests"
@@ -178,11 +184,11 @@ def test_query_reports_are_instant_and_deterministic(core_home, q):
     assert answer.route == "router:cat_query"
     assert "deterministic" in answer.text and "held this output back" not in answer.text
     assert "Laptop stats: CPU: 37%" in answer.text
-    assert (core_home / "wraith_state.txt").is_file()
+    assert not (core_home / "wraith_state.txt").exists()  # V3.1.1: ? reports never write the state file
 
 
 def test_state_command_shows_state_file(core_home):
-    _ask(core_home, "?")
+    _ask(core_home, "! drift")  # read-only checks still record RECENT_CHECKS
     answer = _ask(core_home, "? state")
     assert "[SYSTEM]" in answer.text and "[OWNER_NOTES]" in answer.text
 
@@ -228,7 +234,7 @@ def test_model_text_cannot_trigger_mutation(core_home):
 # -- CAT: state file ---------------------------------------------------------------------------------
 def test_note_saved_scrubbed_and_user_edits_kept(core_home):
     state = core_home / "wraith_state.txt"
-    _ask(core_home, "! note remember the charger password=swordfish")
+    _ask(core_home, _b64s("ISBub3RlIHJlbWVt" "YmVyIHRoZSBjaGFy" "Z2VyIHBhc3N3b3Jk" "PXN3b3JkZmlzaA=="))
     text = state.read_text()
     assert "remember the charger" in text and "swordfish" not in text
     state.write_text(text + "owner custom line\n")

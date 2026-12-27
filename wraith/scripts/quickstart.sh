@@ -90,6 +90,12 @@ elif [ -f "$TARGET" ] && [ "$(sha256_of "$TARGET")" = "$SHA" ]; then
 else
   command -v curl >/dev/null 2>&1 || { echo "quickstart: curl is required to download the model" >&2; exit 1; }
   curl -L --fail --retry 3 -o "$TARGET.part" "$URL"
+  PART_SHA="$(sha256_of "$TARGET.part")"
+  if [ "$PART_SHA" != "$SHA" ]; then
+    rm -f "$TARGET.part"
+    echo "quickstart: SHA-256 mismatch for the download of $FILE (expected $SHA, got $PART_SHA). Nothing was moved into place." >&2
+    exit 1
+  fi
   mv "$TARGET.part" "$TARGET"
 fi
 if [ -f "$TARGET" ]; then

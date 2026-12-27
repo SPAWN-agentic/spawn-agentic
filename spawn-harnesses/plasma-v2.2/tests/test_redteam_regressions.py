@@ -21,7 +21,7 @@ class TestComplexityGateRegressions(unittest.TestCase):
         self.assertIn("verification_present", failed(gate("The suite is green and ready for release.", NO_EV)))
         for t in ["Ready to ship.", "Ship it.", "Good to go.", "This is production-ready.", "The build is green."]:
             self.assertIn("verification_present", failed(gate(t, NO_EV)), t)
-        ok = {"files": {}, "checks": [{"name": "t", "exit_code": 0}]}
+        ok = {"files": {}, "checks": [{"name": "unittest", "exit_code": 0}]}  # v2.2.3: checks name what ran
         self.assertTrue(gate("The suite is green and ready for release.", ok).passed)
         self.assertTrue(gate("The traffic light is green.", NO_EV).passed)
 

@@ -31,21 +31,21 @@ def _run_cli(*args, stdin=None):
 
 class TestGauntlet(unittest.TestCase):
     def test_version_is_1_3_1(self):
-        self.assertEqual(__version__, "1.3.3")
+        self.assertEqual(__version__, "1.3.4")
         r = _run_cli("version")
-        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.3.3"))
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "winter 1.3.4"))
 
     def test_self_text_json_markdown(self):
         r_txt = _run_cli("gauntlet", "--self")
         self.assertEqual(r_txt.returncode, 0, r_txt.stdout + r_txt.stderr)
-        self.assertIn("WINTER GAUNTLET v1.3.3", r_txt.stdout)
+        self.assertIn("WINTER GAUNTLET v1.3.4", r_txt.stdout)
         self.assertIn("GRADE A+", r_txt.stdout)
         self.assertIn("EXPOSED 0", r_txt.stdout)
 
         r_json = _run_cli("gauntlet", "--self", "--format", "json")
         self.assertEqual(r_json.returncode, 0, r_json.stderr)
         rep = json.loads(r_json.stdout)
-        self.assertEqual(rep["version"], "1.3.3")
+        self.assertEqual(rep["version"], "1.3.4")
         self.assertEqual(rep["exposed"], 0)
         self.assertEqual(rep["blocked"], rep["total"])
         self.assertEqual(rep["grade"], "A+")
@@ -59,7 +59,7 @@ class TestGauntlet(unittest.TestCase):
 
         r_md = _run_cli("gauntlet", "--self", "--format", "markdown")
         self.assertEqual(r_md.returncode, 0, r_md.stderr)
-        self.assertIn("### Winter Gauntlet v1.3.3", r_md.stdout)
+        self.assertIn("### Winter Gauntlet v1.3.4", r_md.stdout)
         self.assertIn("| Severity | Blocked | Exposed | Errors | Total |", r_md.stdout)
 
     def test_target_cmd_permissive_and_strict(self):
@@ -116,7 +116,7 @@ class TestGauntlet(unittest.TestCase):
                 lines = [json.loads(x) for x in f if x.strip()]
             self.assertEqual(len(lines), rep_wrap["blocked"])
             # Ensure no raw synthetic token leaked into the kill log
-            raw_tok = fx("c2stcHJvai1BYkNkRWYxMjM0NTY3ODkweHl6UTk5")
+            raw_tok = fx("c2stcHJvai1BYkNk" "RWYxMjM0NTY3ODkw" "eHl6UTk5")
             raw_text = open(klog, encoding="utf-8").read()
             self.assertNotIn(raw_tok, raw_text)
 

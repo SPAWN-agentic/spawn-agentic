@@ -9,7 +9,7 @@ answers in the doctrine's format. It cannot change anything.
 | Part | Where | Notes |
 |---|---|---|
 | Engine adapter | `wraith/ai/engine.py`, `net.py` | Starts `llama-server` on first use, stops it after `ai.idle_seconds` idle, on window close, and at the end of every CLI `ask`. Loopback is asserted on every URL; the HTTP opener ignores system proxies. stdlib `urllib` only. |
-| Model check | `wraith/ai/verify.py` | SHA-256 must be set and must match, or the model is not loaded. A verified hash is cached in `<data>\ai\verified.json` by path + size + mtime, so the eMMC is not re-read each start. |
+| Model check | `wraith/ai/verify.py` | SHA-256 must be set and must match, or the model is not loaded. The full hash runs on every load (V3.1.1). `<data>\ai\verified.json` only records the last verified hash for status displays. |
 | Profiles | `config.json` → `ai.models` | Swappable named models (`general` now, `code` later, a bigger one after a RAM upgrade). `wraith ai model use <name>` switches. |
 | Library (RAG) | `wraith/ai/library.py` | `<data>\library\index.db`. txt, md, html, pdf, common code files. ~800-char chunks, 150 overlap. SQLite FTS5 bm25, or a pure-Python BM25 if FTS5 is missing. `Retriever` interface for embeddings later. |
 | Doctrine | `wraith/ai/doctrine.txt` → `<data>\ai\doctrine.txt` | Shipped default copied on first use. Edit the copy; delete or empty it to go back to the default. |
@@ -52,6 +52,8 @@ call is answered with `REFUSED (...)` and logged as `ai.tool.refused`.
 
 - `server` empty means `<data>\ai\llama-server.exe`. Relative paths resolve under `<data>\ai\`.
 - `port` 0 picks a free loopback port each start.
+- `server_sha256` (optional, 64 hex): when set, `llama-server` starts only if its SHA-256 matches.
+- `pdftotext_sha256` (optional, 64 hex): when set, `pdftotext` runs only if its SHA-256 matches.
 - `mmap` true (default) lets Windows page the model from disk instead of
   committing it all to RAM, which suits 4 GB machines. Set false only if
   you see mmap errors.
@@ -71,7 +73,8 @@ call is answered with `REFUSED (...)` and logged as `ai.tool.refused`.
 - The window tab and CLI answer one question at a time; there is no
   multi-turn memory between questions (keeps the 2048-token context free).
 - Retrieval is keyword (BM25). It finds words, not meaning.
-- PDF needs `pdftotext` (on PATH or `<data>\ai\pdftotext.exe`) or the
+- PDF needs `pdftotext` (on PATH or `<data>\ai\pdftotext.exe`, at an absolute path in a folder
+  other accounts cannot write to, and matching `pdftotext_sha256` when set) or the
   optional `pypdf` package; otherwise PDFs are skipped with a logged warning.
 - The model can be wrong. Answers label FACT vs HYPOTHESIS and cite sources;
   check the evidence before approving the NEXT ACTION.

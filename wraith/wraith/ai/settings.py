@@ -43,6 +43,8 @@ _AI_KEYS = frozenset(
         "optimizer_log",
         "top_p",
         "top_k",
+        "server_sha256",
+        "pdftotext_sha256",
     }
 )
 _MODEL_KEYS = frozenset({"path", "sha256", "ctx", "threads", "mmap"})
@@ -144,6 +146,8 @@ class AISettings:
     pause_monitor: bool = True
     optimizer_pack: str = DEFAULT_OPTIMIZER_PACK
     optimizer_log: str = DEFAULT_OPTIMIZER_LOG
+    server_sha256: str = ""
+    pdftotext_sha256: str = ""
 
     def threads_for(self, profile: ModelProfile) -> int:
         """The one threads knob: ai.threads when set (1..64), else the profile's (default 4)."""
@@ -187,6 +191,8 @@ class AISettings:
             "pause_monitor": self.pause_monitor,
             "optimizer_pack": self.optimizer_pack,
             "optimizer_log": self.optimizer_log,
+            "server_sha256": self.server_sha256,
+            "pdftotext_sha256": self.pdftotext_sha256,
         }
 
     def with_profile(self, profile: ModelProfile) -> AISettings:
@@ -338,7 +344,16 @@ def parse_ai(raw: object) -> AISettings:
         pause_monitor=_bool(raw.get("pause_monitor", True), "config.ai.pause_monitor"),
         optimizer_pack=_path_text(raw.get("optimizer_pack", DEFAULT_OPTIMIZER_PACK), "config.ai.optimizer_pack"),
         optimizer_log=_path_text(raw.get("optimizer_log", DEFAULT_OPTIMIZER_LOG), "config.ai.optimizer_log"),
+        server_sha256=_pin(raw.get("server_sha256", ""), "config.ai.server_sha256"),
+        pdftotext_sha256=_pin(raw.get("pdftotext_sha256", ""), "config.ai.pdftotext_sha256"),
     )
+
+
+def _pin(value, where: str) -> str:
+    """Optional SHA-256 pin for a helper binary: empty, or 64 hex characters."""
+    if not isinstance(value, str) or (value and not _HEX64.match(value.strip())):
+        raise WraithError(f"{where} must be empty or a 64-character SHA-256 hex string")
+    return value.strip().lower()
 
 
 def ai_dir(home: Path) -> Path:

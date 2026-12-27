@@ -44,18 +44,46 @@ def strip_joiners(text):
     return JOINER_RE.sub("", INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", text)))
 
 
+_NON_ASCII_RE = re.compile(r"[^\x00-\x7f]")
+_FOLD_CACHE = {}
+
+
+def _fold_char(ch):
+    f = _FOLD_CACHE.get(ch)
+    if f is None:
+        f = "" if INVISIBLE_RE.match(ch) else INVISIBLE_RE.sub("", unicodedata.normalize("NFKC", ch).translate(_TABLE))
+        if len(_FOLD_CACHE) < 4096:
+            _FOLD_CACHE[ch] = f
+    return f
+
+
 def fold_with_map(text):
-    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text."""
+    """Return (folded, orig_starts, orig_ends) mapping each char of folded back to indices in text.
+
+    v2.2.3: ASCII runs map to themselves (NFKC, the confusable table and the invisible set never change
+    ASCII), so only non-ASCII characters are folded one by one. Output is identical to the per-character
+    loop it replaces."""
+    n = len(text)
+    if text.isascii():
+        return text, list(range(n)), list(range(1, n + 1))
     out, starts, ends = [], [], []
-    for i, ch in enumerate(text):
-        if INVISIBLE_RE.match(ch):
-            continue
-        f = unicodedata.normalize("NFKC", ch).translate(_TABLE)
-        f = INVISIBLE_RE.sub("", f)
-        for fc in f:
-            out.append(fc)
-            starts.append(i)
-            ends.append(i + 1)
+    pos = 0
+    for m in _NON_ASCII_RE.finditer(text):
+        i = m.start()
+        if i > pos:
+            out.append(text[pos:i])
+            starts.extend(range(pos, i))
+            ends.extend(range(pos + 1, i + 1))
+        pos = i + 1
+        f = _fold_char(text[i])
+        if f:
+            out.append(f)
+            starts.extend([i] * len(f))
+            ends.extend([i + 1] * len(f))
+    if pos < n:
+        out.append(text[pos:])
+        starts.extend(range(pos, n))
+        ends.extend(range(pos + 1, n + 1))
     return "".join(out), starts, ends
 
 

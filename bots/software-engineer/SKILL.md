@@ -4,7 +4,7 @@ description: "Use when code needs to be written, fixed, refactored, reviewed, or
 ---
 # Software engineering skill
 
-From Spawn Agentic. Version 1.1.0.
+From Spawn Agentic. Version 1.1.1.
 
 This skill is standalone. It needs no other skill. The verification gate lives at `scripts/swe_gate.py` (Python 3, standard library only) and its tests live at `tests/test_swe_gate.py`.
 
@@ -80,7 +80,10 @@ Deterministic-first engineering: the model is the brain, the scripts and tests a
 | `SHELL_TRUE` | `shell=` is anything other than a literal False, including variables and `**kwargs` dicts. |
 | `OS_SYSTEM`, `OS_POPEN`, `SHELL_EXEC` | Shell-string execution (`os.system`, `os.popen`, `getoutput`, `create_subprocess_shell`). |
 | `PTY_SPAWN` | `pty.spawn` call. |
-| `EVAL`, `EXEC` | `eval()` or `exec()`, including calls reached through aliases, `getattr`, `importlib`, or `sys.modules`. Locally defined functions with the same name are ignored. |
+| `PROCESS_EXEC` | `os.exec*`, `os.spawn*`, or `os.posix_spawn*` call, including `from os import execv`. |
+| `CTYPES_EXEC` | libc `system`, `popen`, or `exec*` reached through `ctypes`. |
+| `NETWORK_FETCH_EXEC` | `curl` or `wget` run from a subprocess argv list or inside a `sh -c` string. |
+| `EVAL`, `EXEC` | `eval()` or `exec()`, including calls reached through import aliases, assignment aliases (`ev = eval`, `sp = subprocess`), `getattr`, `importlib`, or `sys.modules`. Locally defined functions with the same name are ignored. |
 | `DYNAMIC_EXEC` | Dynamic lookup of eval, exec, system, popen, or similar through `getattr`, `__builtins__`, `__dict__`, or `globals()`. |
 | `PICKLE_LOAD`, `UNSAFE_DESERIALIZE` | pickle family, marshal, dill, shelve, jsonpickle, unsafe yaml, pandas, numpy, or torch loaders. |
 | `SQL_INJECTION` | Formatted or concatenated SQL reaching `execute`, `executemany`, `executescript`, `raw`, `read_sql`, or `sqlalchemy.text`. |
@@ -90,15 +93,17 @@ Deterministic-first engineering: the model is the brain, the scripts and tests a
 | `PATH_TRAVERSAL` | Literal `../` or request input reaching a file sink with no containment check. |
 | `WEAK_HASH`, `WEAK_CIPHER`, `WEAK_RANDOM` | MD5 or SHA-1, weak ciphers or ECB, `random` used for tokens, keys, or passwords. |
 | `TLS_VERIFY_DISABLED` | Certificate or hostname verification turned off. |
-| `CURL_PIPE_SHELL` | `curl` or `wget` output piped into a shell or interpreter (shell scripts, Dockerfiles, notebook shell lines). |
-| `HARDCODED_SECRET` | Possible credential: 40+ token formats, credential assignments, connection strings, Luhn-valid cards, IBANs, and disguised forms. The value is never printed. |
+| `CURL_PIPE_SHELL` | `curl` or `wget` output piped into a shell or interpreter (shell scripts, Dockerfiles, notebook shell lines, subprocess argv lists). |
+| `HARDCODED_SECRET` | Possible credential: 40+ token formats (including dotted and separator variants), credential assignments in code, JSON, YAML, and docs, URL and Basic credentials, session ids, wallet keys, recovery phrases, connection strings, Luhn-valid cards, IBANs, and disguised forms. The value is never printed. |
 | `SYMLINK_ESCAPE`, `STRAY_CACHE` | Symlink outside the root; stray `__pycache__` or `.pytest_cache`. |
 | `PARSE_ERROR`, `NOTEBOOK_ERROR` | A Python file or notebook could not be parsed, so its code scan is incomplete. |
 | `BINARY_CONTENT`, `UTF16_FILE`, `OVERSIZED_FILE` | NUL bytes, UTF-16 text, or a file over the size cap. Secrets are still scanned; the file is reported so a person reviews it. |
 | `SPECIAL_FILE`, `UNREADABLE_FILE` | FIFO, socket, device, or unreadable file. |
 | `SKIPPED_BINARY` | With `--strict`, a binary file type that was not scanned. Without `--strict` it is listed under `skipped`. |
 
-Coverage: `.py`, `.pyw`, `.pyi`, and extensionless files with a Python shebang get the AST scan; `.ipynb` code cells are extracted and scanned, and their `!` lines get the shell rules; shell scripts, Dockerfiles, and Makefiles get the shell rules. Options: `--json`, `--strict`, `--max-bytes N`, `--run-tests "<cmd>"`, `--version`.
+Coverage: `.py`, `.pyw`, `.pyi`, and extensionless files with a Python shebang get the AST scan; `.ipynb` code cells are extracted and scanned, and their `!` lines get the shell rules; shell scripts, Dockerfiles, and Makefiles get the shell rules. Options: `--json`, `--strict`, `--max-bytes N`, `--run-tests "<cmd>"`, `--exclude GLOB`, `--allow GLOB[:CODE]`, `--allowlist FILE`, `--include-vcs`, `--version`.
+
+Version control folders (`.git`, `.hg`, `.svn`) are skipped by default; `--include-vcs` scans them. `--exclude` drops matching paths from the scan. `--allow` and `--allowlist` mark matching findings as allowlisted, optionally for one code only, so a fixture folder can pass while every other finding still fails the gate. Allowlisted findings stay visible under `allowlisted` in JSON output and as [ALLOWLISTED] in text output. Nothing is allowlisted by default.
 
 The gate is a fast static seatbelt. A pass means none of these patterns were found. Pair it with code review, tests, and a history scanner for repositories you own.
 

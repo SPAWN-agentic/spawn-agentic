@@ -1,6 +1,6 @@
 [project]
 name = "wraith"
-version = "0.1.0"
+version = "3.1.1"
 description = "Local, single-owner cybersecurity and OPSEC foundation. The dashboard listens on 127.0.0.1 only."
 readme = "README.md"
 requires-python = ">=3.11"

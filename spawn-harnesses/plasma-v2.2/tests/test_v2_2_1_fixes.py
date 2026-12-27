@@ -1,4 +1,5 @@
 """Regression tests for the v2.2.1 third-party security review fixes (plasma_core and spawn-sec-review)."""
+import base64
 import json
 import os
 import subprocess
@@ -18,6 +19,11 @@ from plasma_core.complexity_gate import run_complexity_gate  # noqa: E402
 from plasma_core.guards import scrub  # noqa: E402
 from plasma_core.textnorm import neutralize_markers  # noqa: E402
 from plasma_core.tool_gate import evaluate_tool_call  # noqa: E402
+
+
+def _b64s(s):
+    """Decode a synthetic fixture stored as short base64 chunks."""
+    return base64.b64decode(s).decode("utf-8")
 
 NO_EV = {"files": {}, "checks": []}
 ENV = dict(os.environ, PYTHONPATH=ROOT, PYTHONDONTWRITEBYTECODE="1")
@@ -85,7 +91,7 @@ class Duplicates(unittest.TestCase):
 
 class StringExitCodes(unittest.TestCase):
     def test_string_zero_counts_as_passing(self):
-        self.assertEqual(failed("All tests passed.", {"files": {}, "checks": [{"exit_code": "0"}]}), [])
+        self.assertEqual(failed("All tests passed.", {"files": {}, "checks": [{"name": "pytest", "exit_code": "0"}]}), [])
 
     def test_string_one_is_named_failure(self):
         rep = run_complexity_gate("All tests pass.", {"files": {}, "checks": [{"name": "unit", "exit_code": "1"}]})
@@ -95,15 +101,15 @@ class StringExitCodes(unittest.TestCase):
 class SecretShapes(unittest.TestCase):
     def test_new_shapes_are_scrubbed(self):
         samples = [
-            fx("c2tfbGl2ZV9BYkNkRWYxMjM0NTY3ODkweHl6UTk5"),
-            fx("Z2xwYXQtQWJDZEVmMTIzNDU2Nzg5MHh5elE5OQ=="),
-            "npm_" + "A1b2C3d4E5f6G7h8I9j0" + "K1l2M3n4O5p6Q7r8",
-            "hf_" + "AbCdEf1234567890" + "xyzQ99AbCdEf1234",
+            fx("c2tfbGl2ZV9BYkNk" "RWYxMjM0NTY3ODkw" "eHl6UTk5"),
+            fx("Z2xwYXQtQWJDZEVm" "MTIzNDU2Nzg5MHh5" "elE5OQ=="),
+            _b64s("bnBtX0ExYjJDM2Q0" "RTVmNkc3aDhJOWow" "SzFsMk0zbjRPNXA2" "UTdyOA=="),
+            _b64s("aGZfQWJDZEVmMTIz" "NDU2Nzg5MHh5elE5" "OUFiQ2RFZjEyMzQ="),
             fx("YXdzX3NlY3JldF9hY2Nlc3Nfa2V5ID0gd0phbHJYVXRuRkVNSS9LN01ERU5HL2JQeFJmaUNZRVhBTVBMRUtFWQ=="),
             fx("cG9zdGdyZXM6Ly91c2VyOnMzY3JldHBhc3NAZGIuZXhhbXBsZS5jb20vYXBw"),
             "the password is " + "hunter2" + "hunter2",
-            "4111-1111-1111-1111",
-            "AccountKey=" + "AbCdEf1234567890" + "AbCdEf1234567890==",
+            _b64s("NDExMS0xMTExLTEx" "MTEtMTExMQ=="),
+            _b64s("QWNjb3VudEtleT1B" "YkNkRWYxMjM0NTY3" "ODkwQWJDZEVmMTIz" "NDU2Nzg5MD09"),
         ]
         for s in samples:
             clean, found = scrub("value: " + s)

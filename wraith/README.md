@@ -6,7 +6,7 @@ The owner of this installation is the person who runs it. A module does nothing 
 
 This is not a complete shield. A person who can read the laptop as the owner can read the database files. The secrets vault and, after `wraith secret init`, the backup archives are encrypted. The live SQLite database is not.
 
-## CAT Harness (V3.1)
+## CAT Harness (V3.1.1)
 
 CAT Harness is the central architecture of WRAITH: a deterministic Python "nervous system"
 answers exact commands in code with zero model calls, and a small local model (lazy-loaded
@@ -17,7 +17,8 @@ the model from running anything that changes the computer.
 V3.1 adds five features on that spine:
 
 1. **Model switcher and drop-in `.gguf` setup.** Put a `.gguf` file in `<data dir>/ai/models/`
-   and run `wraith ai model scan`; its SHA-256 is computed and registered automatically.
+   and run `wraith ai model scan`. The scan lists each new file with its SHA-256. After you check
+   the file, `wraith ai model scan --trust` registers it. A changed hash is never refreshed silently.
    `wraith ai model list` shows profiles. `wraith ai model use <name>` switches the active
    model. The default profile `general` is the 0.5B Q4_K_M model (`fast` is an alias for it);
    `qwen15b` is the 1.5B Q4_K_M model. In the console, type `model list`, `model scan`, or
@@ -37,6 +38,26 @@ V3.1 adds five features on that spine:
    The Settings tab has the same opt-in toggle, off by default.
 5. **One-command quickstart.** See below.
 
+### V3.1.1 hardening
+
+- **Library containment and ingest scrub.** `wraith feed <folder>` indexes only files whose real
+  path stays inside that folder. Links that point outside are skipped and listed. Every extracted
+  text passes the shared secret scrubber before it is chunked and stored.
+- **Full model hash on every load.** The SHA-256 of the model file is computed each time the model
+  loads. Size and modification time are never used in place of the hash.
+- **Owner-trusted model scan.** `wraith ai model scan` reports new files and changed hashes and
+  registers nothing. `--trust` records them. Non-`.gguf` files no longer count toward the 64-file
+  scan limit. A pin proves the file is the one you trusted; it says nothing about where it came from.
+- **Helper binary pins.** Optional `ai.server_sha256` and `ai.pdftotext_sha256` in config. When set,
+  `llama-server` or `pdftotext` runs only if its SHA-256 matches. `pdftotext` also runs only from an
+  absolute path in a folder other accounts cannot write to.
+- **Shared secret table.** The CAT fallback scrubber and the AI output guard use the same format table
+  as the SPAWN harnesses (`xai-`, `gsk_`, `sk_live_`, separator and dot-split variants, and the rest).
+- **Smaller items.** State file notes are capped at 50 per section. Library context and tool results
+  are wrapped in `<<<DATA` markers with a line saying they are reference data only. `?` reports no
+  longer write the state file. The quickstart checks the download hash before moving the file into
+  place. The package version is 3.1.1.
+
 ### One-command quickstart
 
 ```powershell
@@ -51,7 +72,7 @@ bash scripts/quickstart.sh
 
 The script checks Python 3.11+ and system RAM, picks Qwen2.5-0.5B-Instruct Q4_K_M for 8 GB or
 less (and for any machine under 16 GB) or Qwen2.5-1.5B-Instruct Q4_K_M for 16 GB or more,
-downloads the official GGUF, verifies its SHA-256, wires `wraith.pth`, writes the CAT Harness
+downloads the official GGUF, verifies its SHA-256 before moving it into place, wires `wraith.pth`, writes the CAT Harness
 defaults (`idle_seconds: 90`, `router: true`, `doctrine: "lite"`), and prints the launch command.
 Options: `--model 0.5b|1.5b` (`-Model` on Windows), `--dry-run` (`-DryRun`), `--skip-download`
 (`-SkipDownload`), and `--data-dir` (`-DataDir`).
@@ -417,8 +438,8 @@ The default interval is 3600 seconds (`config.monitor.interval_seconds`, from 60
 
 An optional, local, read-only analyst. Full guide: `docs/AI.md`.
 
-- **Local only.** A llama.cpp `llama-server` runs as a child process on 127.0.0.1. Nothing else on the network is contacted. It starts on the first question and stops after `ai.idle_seconds` (default 600) idle, when the window closes, and after each CLI `ask`.
-- **Verified models.** A model loads only when its SHA-256 is set in config and matches. Named profiles let you swap models (`general`, later `code`, later a bigger one).
+- **Local only.** A llama.cpp `llama-server` runs as a child process on 127.0.0.1. Nothing else on the network is contacted. It starts on the first question and stops after `ai.idle_seconds` (default 90) idle, when the window closes, and after each CLI `ask`.
+- **Verified models.** A model loads only when its SHA-256 is set in config and matches. The full hash runs on every load. Named profiles let you swap models (`general`, later `code`, later a bigger one).
 - **Library.** `wraith feed <file|folder>` indexes txt, md, html, pdf and code into `<data>\library\index.db` (BM25 keyword search). `wraith feed` with no path indexes the `library` folder in the data directory. Answers cite chunks as `[D#-C#]` with the source file.
 - **Doctrine.** `<data>\ai\doctrine.txt` (editable): WARFARE, PRECISION (FACT vs HYPOTHESIS, evidence on every claim), FORWARD MOVEMENT (one NEXT ACTION for the owner to approve). Defense-only.
 - **Read-only.** The model can read findings, the event log, the audit chain state, the defense state, the self-check report and the library, through an allowlist of read-only tools on a read-only database connection. It cannot change the safety switch, logs, config, gates or Defender. Every prompt, tool call and answer is in the audit chain.

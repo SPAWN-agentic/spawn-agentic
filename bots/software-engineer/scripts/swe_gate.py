@@ -45,6 +45,7 @@ import argparse
 import ast
 import base64
 import binascii
+import fnmatch
 import json
 import os
 import re
@@ -55,7 +56,7 @@ import sys
 import unicodedata
 from urllib.parse import unquote
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # --------------------------------------------------------------------------
 # Text normalization
@@ -142,11 +143,13 @@ TOKEN_PATTERNS = [
     ("jwt", _rx(r"\bey", r"J[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("xai_key", _rx(r"\bxa", r"i-[A-Za-z0-9]{20,}")),
     ("groq_key", _rx(r"\bgs", r"k_[A-Za-z0-9]{20,}")),
-    ("stripe_key", _rx(r"\b(?:sk|rk)", r"_(?:live|test)_[A-Za-z0-9]{16,}")),
+    # 1.1.1: shared secret-format table (synced with Winter, plasma-v2.2 and WRAITH); sk_live_, sk:live:, sk/live/
+    ("stripe_key", _rx(r"\b(?:sk|rk|pk)", r"[_:/](?:live|test)[_:/][A-Za-z0-9]{16,}")),
+    ("sk_key_variant", _rx(r"\bs", r"k[_:/](?:proj[_:/-]|ant[_:/-])?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
     ("stripe_webhook_secret", _rx(r"\bwh", r"sec_[A-Za-z0-9+/=]{24,}")),
     ("shopify_token", _rx(r"\bsh", r"p(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}\b")),
-    ("mailgun_key", _rx(r"\bke", r"y-[a-f0-9]{32}\b")),
-    ("twilio_key", _rx(r"\b(?:SK|AC)", r"[0-9a-f]{32}\b")),
+    ("mailgun_key", _rx(r"\bke", r"y-[0-9a-zA-Z]{32}\b")),
+    ("twilio_key", _rx(r"\b(?:SK|AC)", r"[0-9a-fA-F]{32}\b")),
     ("square_token", _rx(r"\b(?:EA", r"AA[A-Za-z0-9_-]{40,}|sq0(?:atp|csp)-[A-Za-z0-9_-]{22,})")),
     ("sendgrid_key", _rx(r"\bS", r"G\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}")),
     ("gitlab_token", _rx(r"\bgl", r"pat-[A-Za-z0-9_-]{20,}")),
@@ -172,6 +175,11 @@ CONTEXT_PATTERNS = [
     ("aws_secret_key", _rx(r"(?<![A-Za-z0-9/+=])(?=[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=]))(?=[a-z0-9/+]{0,39}[A-Z])",
                            r"(?=[A-Z0-9/+]{0,39}[a-z])(?=[A-Za-z/+]{0,39}[0-9])(?=[A-Za-z0-9]{0,39}[/+])[A-Za-z0-9/+]{40}")),
     ("eth_private_key", _rx(r"\b0x[a-fA-F0-9]{64}\b")),
+    ("url_credentials", _rx(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s:@/'\"]+", r":([^\s@/'\"]+)@")),
+    ("basic_auth_cli", _rx(r"(?i)(?:^|[\s'\"\[,])(?:-u|--user)[\s'\",]+[^\s:'\"]+", r":([^\s'\"]{3,})")),
+    ("mnemonic", _rx(r"(?i)\b(?:seed|mnemonic|recovery|wallet|secret|backup|bip-?39)\s+(?:phrase|words?)\b\W{0,6}",
+                     r"(?:is|are|was|:|=)?\W{0,6}(?:[a-z]{3,8}[\s,]+){11,23}[a-z]{3,8}\b")),
+    ("session_token", _rx(r"(?i)(?:\b|[?&;\s])(?:session_?id|sessid|sid|auth)", r"=([A-Za-z0-9%._-]{12,})")),
     ("card_number", _rx(r"(?<![\d.-])\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}(?![\d.-])|(?<![\d.-])\d{4}([ -])\d{6}\2\d{4,5}(?![\d.-])")),
     ("iban", _rx(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b")),
 ]
@@ -297,8 +305,38 @@ def _context_ok(kind, m, text):
     if kind == "aws_secret_key":
         return "aws" in text.lower() or "secret" in text.lower()
     if kind == "eth_private_key":
-        return re.search(r"(?i)private|secret|wallet|mnemonic|signer", text) is not None
+        # 1.1.1: flagged without key context (shared table parity); transaction, block and topic hashes stay clean
+        return re.search(r"(?i)\b(?:tx|txn|transaction|block|topic|hash|digest|sha256|keccak)\w*", text) is None \
+            or re.search(r"(?i)private|secret|wallet|mnemonic|signer", text) is not None
+    if kind in ("url_credentials", "basic_auth_cli", "session_token"):
+        val = m.group(1)
+        return not (_PLACEHOLDER_RE.match(val) or any(c in val for c in "{}$<>") or
+                    val.lower() in {"pass", "pw", "password", "secret", "token"})
     return True
+
+
+# 1.1.1: token secrets split by dots, middle dots or pipes (sk_live_51H.abc.def); dotted formats excluded
+_DOT_KINDS_SKIP = {"jwt", "sendgrid_key", "discord_token", "slack_webhook", "discord_webhook", "private_key",
+                   "telegram_bot_token", "azure_storage_key"}
+_DOT_RUN_RE = re.compile(r"(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]+(?:[.\u00b7|][A-Za-z0-9_+/=-]+)+")
+_DOT_SEP_RE = re.compile(r"[.\u00b7|]")
+
+
+def _dot_split_hits(text):
+    hits = set()
+    for run in _DOT_RUN_RE.finditer(text):
+        chunk = run.group(0)
+        joined = _DOT_SEP_RE.sub("", chunk)
+        if len(joined) < 12:
+            continue
+        for kind, rx in TOKEN_PATTERNS:
+            if kind in _DOT_KINDS_SKIP:
+                continue
+            m = rx.match(joined)
+            if m and m.end() >= 12 and _DOT_SEP_RE.search(chunk[:m.end() + chunk[:m.end()].count(".") + 2]):
+                hits.add(kind + "_dot_split")
+                break
+    return hits
 
 
 def _token_hits(text, suffix=""):
@@ -339,6 +377,21 @@ def _secret_hits(text, kinds=("token", "context", "assign")):
     return hits
 
 
+SHELL_HEADS = ("sh", "bash", "zsh", "dash", "ksh", "sh.exe", "bash.exe")
+FETCH_WORD_RE = re.compile(r"(?i)(?:^|[\s;&|(])(?:curl|wget)(?:\.exe)?\s")
+
+
+def _const_text(node):
+    """1.1.1: constant text of an argv element; dynamic parts become a placeholder token."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _const_text(node.left) + _const_text(node.right)
+    if isinstance(node, ast.JoinedStr):
+        return "".join(_const_text(v) if isinstance(v, ast.Constant) else "X" for v in node.values)
+    return "X"
+
+
 def scan_line_secrets(line, style="code"):
     """Scan raw, folded, percent-decoded, joined, and base64-decoded variants of a line.
 
@@ -358,6 +411,16 @@ def scan_line_secrets(line, style="code"):
     if joined != line:
         hits |= _token_hits(joined)
     hits |= _b64_hits(line)
+    hits |= _dot_split_hits(line)
+    if style != "config":
+        # 1.1.1: unquoted YAML/INI style credential (api_key: A1b2C3...) embedded in docs, notebooks or code
+        # files; the value must mix letters and digits and be at least 12 characters with no spaces
+        m = _CONFIG_ASSIGN_RE.match(line.lstrip(" -"))
+        if m and is_secret_key(m.group(1)):
+            val = m.group(2).split(" #")[0].strip().strip("\"'")
+            if len(val) >= 12 and re.search(r"[A-Za-z]", val) and re.search(r"\d", val) and \
+                    re.fullmatch(r"[A-Za-z0-9_+/=.\-]+", val) and looks_secret_value(val):
+                hits.add("credential_assignment")
     if style == "config":
         m = _CONFIG_ASSIGN_RE.match(line)
         if m and is_secret_key(m.group(1)):
@@ -390,6 +453,14 @@ CALL_CODES = {
     "subprocess.getstatusoutput": "SHELL_EXEC", "commands.getoutput": "SHELL_EXEC",
     "commands.getstatusoutput": "SHELL_EXEC",
     "pty.spawn": "PTY_SPAWN",
+    # 1.1.1: process replacement and spawn family
+    "os.execl": "PROCESS_EXEC", "os.execle": "PROCESS_EXEC", "os.execlp": "PROCESS_EXEC",
+    "os.execlpe": "PROCESS_EXEC", "os.execv": "PROCESS_EXEC", "os.execve": "PROCESS_EXEC",
+    "os.execvp": "PROCESS_EXEC", "os.execvpe": "PROCESS_EXEC", "os.spawnl": "PROCESS_EXEC",
+    "os.spawnle": "PROCESS_EXEC", "os.spawnlp": "PROCESS_EXEC", "os.spawnlpe": "PROCESS_EXEC",
+    "os.spawnv": "PROCESS_EXEC", "os.spawnve": "PROCESS_EXEC", "os.spawnvp": "PROCESS_EXEC",
+    "os.spawnvpe": "PROCESS_EXEC", "os.posix_spawn": "PROCESS_EXEC", "os.posix_spawnp": "PROCESS_EXEC",
+    "posix.execv": "PROCESS_EXEC", "posix.execve": "PROCESS_EXEC", "os.startfile": "PROCESS_EXEC",
     "builtins.eval": "EVAL", "builtins.exec": "EXEC",
 }
 CODE_MESSAGES = {
@@ -397,6 +468,7 @@ CODE_MESSAGES = {
     "OS_POPEN": "runs a shell string; use subprocess with an argv list",
     "SHELL_EXEC": "runs a shell string; use an argv list with shell=False",
     "PTY_SPAWN": "spawns a process on a pseudo terminal; use subprocess with an argv list and review the input",
+    "PROCESS_EXEC": "replaces or spawns a process directly; use subprocess with a fixed argv list and review every input",
     "EVAL": "executes dynamic code; use a safe parser such as ast.literal_eval or json",
     "EXEC": "executes dynamic code; remove it or use a safe parser",
 }
@@ -524,6 +596,7 @@ class PyAnalyzer:
         self.assigns = {}
         self.client_names = set()
         self._collect()
+        self._collect_aliases()
         self.dyn_sql = self._fixpoint(self._is_dyn_str)
         self.tainted = self._fixpoint(self._is_tainted)
         self.shell_dicts = self._shell_dict_names()
@@ -558,6 +631,51 @@ class PyAnalyzer:
                     if isinstance(item.optional_vars, ast.Name) and isinstance(item.context_expr, ast.Call) \
                             and self.qualname(item.context_expr.func) in HTTP_CLIENTS:
                         self.client_names.add(item.optional_vars.id)
+
+    def _collect_aliases(self):
+        """1.1.1: plain variable aliases (ev = eval, ex = exec, sp = subprocess, run = os.system,
+        g = getattr(os, 'system')). A name bound only to one resolvable callable or module takes its
+        qualified name, so calls through the alias are checked like direct calls."""
+        for _ in range(3):
+            changed = False
+            for name, nodes in self.assigns.items():
+                if name in self.alias or any(isinstance(n, ast.AugAssign) for n in nodes):
+                    continue
+                quals = set()
+                for n in nodes:
+                    v = n.value
+                    if isinstance(v, (ast.Name, ast.Attribute)) or (isinstance(v, ast.Call) and self.qualname(v.func) in (
+                            "builtins.getattr", "importlib.import_module", "builtins.__import__")):
+                        quals.add(self.qualname(v))
+                    else:
+                        quals.add(None)
+                if len(quals) == 1:
+                    q = quals.pop()
+                    root = q.split(".")[0] if q else ""
+                    if q and q != name and (q.startswith("builtins.") or root in DANGER_MODULES or root in (
+                            "ctypes", "pickle", "marshal", "dill", "yaml", "shelve", "cPickle", "_pickle")):
+                        self.alias[name] = q
+                        changed = True
+            if not changed:
+                break
+
+    def _ctypes_origin(self, node, depth=0):
+        """1.1.1: True when node is a ctypes library handle (ctypes.CDLL(...), ctypes.cdll.x, a name bound to one)."""
+        if depth > 4 or node is None:
+            return False
+        if isinstance(node, ast.Call):
+            q = self.qualname(node.func) or ""
+            return q.startswith("ctypes.") or self._ctypes_origin(getattr(node.func, "value", None), depth + 1)
+        if isinstance(node, ast.Attribute):
+            q = self.qualname(node) or ""
+            return q.startswith("ctypes.") or self._ctypes_origin(node.value, depth + 1)
+        if isinstance(node, ast.Name):
+            q = self.qualname(node) or ""
+            if q.startswith("ctypes."):
+                return True
+            return any(self._ctypes_origin(n.value, depth + 1) for n in self.assigns.get(node.id, [])
+                       if not isinstance(n, ast.AugAssign))
+        return False
 
     def _fixpoint(self, pred):
         """Return a set of (scope, name) pairs whose assignments satisfy pred."""
@@ -774,6 +892,32 @@ class PyAnalyzer:
         if q in CALL_CODES:
             code = CALL_CODES[q]
             self.add(code, node, q.split(".", 1)[-1] + "() " + CODE_MESSAGES[code])
+
+        # 1.1.1: libc system/popen/exec through ctypes
+        if isinstance(f, ast.Attribute) and f.attr in ("system", "popen", "execv", "execve", "execvp", "execl",
+                                                       "execlp", "posix_spawn", "_popen", "_wsystem") \
+                and self._ctypes_origin(f.value):
+            self.add("CTYPES_EXEC", node, "ctypes " + f.attr + "() runs a command through libc; use subprocess "
+                     "with an argv list and shell=False")
+
+        # 1.1.1: argv lists that fetch over the network or wrap a fetch-and-run shell string
+        if last in ("run", "call", "check_call", "check_output", "Popen", "create_subprocess_exec") or \
+                (q in CALL_CODES and CALL_CODES[q] == "PROCESS_EXEC"):
+            for a in list(node.args[:2]) + [kw[k] for k in ("args",) if k in kw]:
+                if isinstance(a, (ast.List, ast.Tuple)) and a.elts:
+                    items = [_const_text(e) for e in a.elts]
+                    head = os.path.basename(items[0]).lower()
+                    if head in ("curl", "wget", "curl.exe", "wget.exe") or (
+                            head in SHELL_HEADS and "-c" in items[1:3] and
+                            any(FETCH_WORD_RE.search(t) for t in items[1:])):
+                        self.add("NETWORK_FETCH_EXEC", node, head + " runs from an argv list; pin the URL, verify a "
+                                 "checksum, and never execute what it downloads")
+                    if any(rx.search(t) for t in items for rx in CURL_PIPE_RULES):
+                        self.add("CURL_PIPE_SHELL", node, "argv runs downloaded content through a shell or "
+                                 "interpreter; download, verify a checksum, then run")
+                elif isinstance(a, ast.Constant) and isinstance(a.value, str) and \
+                        os.path.basename(a.value).lower() in ("curl", "wget") and q and q.startswith("os."):
+                    self.add("NETWORK_FETCH_EXEC", node, a.value + " runs through " + q + "; pin the URL and verify a checksum")
 
         # dynamic code lookups
         if q == "builtins.getattr" and len(node.args) >= 2:
@@ -997,6 +1141,8 @@ def scan_text_rules(lines, rel, ext, findings):
 DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 CHUNK_BYTES = 1024 * 1024
 CACHE_DIRS = {"__pycache__", ".pytest_cache"}
+# 1.1.1: version-control internals are skipped by default and reported as a skipped directory
+VCS_DIRS = {".git", ".hg", ".svn"}
 
 
 def _inside(root_real, path_real):
@@ -1127,7 +1273,29 @@ FILE_STATUS_FINDINGS = {
 }
 
 
-def scan_target(target, max_bytes=DEFAULT_MAX_BYTES, strict=False):
+def _matches(rel, patterns):
+    rel = rel.replace(os.sep, "/")
+    return next((p for p in patterns if fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(os.path.basename(rel), p)
+                 or rel.startswith(p.rstrip("/") + "/")), None)
+
+
+def load_allowlist(path):
+    """1.1.1: read an allowlist file. One entry per line: GLOB or GLOB:CODE; '#' starts a comment."""
+    entries = []
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if line:
+                entries.append(line)
+    return entries
+
+
+def _allow_rule(entry):
+    glob, _, code = entry.rpartition(":") if re.search(r":[A-Z][A-Z0-9_]+$", entry) else (entry, "", "")
+    return (glob or entry), (code or "HARDCODED_SECRET")
+
+
+def scan_target(target, max_bytes=DEFAULT_MAX_BYTES, strict=False, exclude=(), include_vcs=False):
     """Return (files_scanned, findings, skipped)."""
     findings = []
     skipped = []
@@ -1143,6 +1311,13 @@ def scan_target(target, max_bytes=DEFAULT_MAX_BYTES, strict=False):
             for d in sorted(dirnames):
                 full = os.path.join(dirpath, d)
                 rel = os.path.relpath(full, target)
+                if d in VCS_DIRS and not include_vcs:
+                    skipped.append({"path": rel, "reason": "version-control internals (directory skipped; "
+                                                            "--include-vcs scans it)"})
+                    continue
+                if exclude and _matches(rel, exclude):
+                    skipped.append({"path": rel, "reason": "excluded by --exclude " + _matches(rel, exclude)})
+                    continue
                 if d in CACHE_DIRS:
                     findings.append({"code": "STRAY_CACHE", "path": rel, "line": 0,
                                      "message": "stray cache directory"})
@@ -1156,6 +1331,12 @@ def scan_target(target, max_bytes=DEFAULT_MAX_BYTES, strict=False):
                 full = os.path.join(dirpath, fn)
                 rel = os.path.relpath(full, target)
                 if os.path.islink(full) and not _check_symlink(full, root_real, rel, findings):
+                    continue
+                if fn in VCS_DIRS and not include_vcs:
+                    skipped.append({"path": rel, "reason": "version-control link file skipped"})
+                    continue
+                if exclude and _matches(rel, exclude):
+                    skipped.append({"path": rel, "reason": "excluded by --exclude " + _matches(rel, exclude)})
                     continue
                 files.append((full, rel))
     scanned = 0
@@ -1248,6 +1429,15 @@ def main(argv=None):
                         help="also fail on files skipped by binary file type")
     parser.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, metavar="N",
                         help="per-file size cap before a file is reported as oversized")
+    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB",
+                        help="skip paths matching GLOB (repeatable); every excluded path is listed as skipped")
+    parser.add_argument("--allow", action="append", default=[], metavar="GLOB[:CODE]",
+                        help="mark findings in matching files as allowlisted intentional fixtures (default code "
+                             "HARDCODED_SECRET); they are reported and do not fail the gate")
+    parser.add_argument("--allowlist", metavar="FILE", default=None,
+                        help="read --allow entries from FILE, one GLOB[:CODE] per line")
+    parser.add_argument("--include-vcs", action="store_true",
+                        help="also scan .git, .hg and .svn internals (skipped by default)")
     parser.add_argument("--version", action="version", version=VERSION)
     as_json = "--json" in (sys.argv[1:] if argv is None else argv)
 
@@ -1272,9 +1462,19 @@ def main(argv=None):
     try:
         if args.max_bytes < 1:
             return fail("--max-bytes must be positive")
-        scanned, findings, skipped = scan_target(args.target, args.max_bytes, args.strict)
+        allow = list(args.allow)
+        if args.allowlist:
+            allow += load_allowlist(args.allowlist)
+        scanned, findings, skipped = scan_target(args.target, args.max_bytes, args.strict,
+                                                 exclude=args.exclude, include_vcs=args.include_vcs)
+    except OSError as exc:
+        return fail("cannot read allowlist: " + str(exc))
     except Exception as exc:  # fail closed on runtime errors
         return fail("scan failed: " + type(exc).__name__ + ": " + str(exc))
+    rules = [_allow_rule(e) for e in allow]
+    allowlisted = [f for f in findings if any(f["code"] == c and _matches(f["path"].split("#", 1)[0], [g])
+                                              for g, c in rules)]
+    findings = [f for f in findings if f not in allowlisted]
 
     tests = None
     if args.run_tests is not None:
@@ -1293,6 +1493,8 @@ def main(argv=None):
         "files_scanned": scanned,
         "findings_count": len(findings),
         "findings": findings,
+        "allowlisted_count": len(allowlisted),
+        "allowlisted": allowlisted,
         "tests": tests,
     }
     if args.json:
@@ -1305,6 +1507,10 @@ def main(argv=None):
             print("files skipped: " + str(len(skipped)))
             for sk in skipped:
                 print("  [SKIPPED] " + sk["path"] + " - " + sk["reason"])
+        if allowlisted:
+            print("allowlisted fixtures: " + str(len(allowlisted)))
+            for f in allowlisted:
+                print("  [ALLOWLISTED " + f["code"] + "] " + f["path"] + (":" + str(f["line"]) if f["line"] else ""))
         print("findings: " + str(len(findings)))
         for f in findings:
             loc = f["path"] + (":" + str(f["line"]) if f["line"] else "")

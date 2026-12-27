@@ -26,6 +26,16 @@ attested root, and may not reach outside it through symlinks.
   filesystem root is refused (`TARGET_TOO_BROAD`).
 - An auth file `scope_paths` entry that covers a filesystem root or the home folder is refused
   (`AUTH_SCOPE_TOO_BROAD`).
+- A scope that is a shared system root (`/tmp`, `/var`, `/home`, `/opt`, `/srv`, `/mnt`, `/usr/local` and
+  similar) or lies inside an operating system folder (`/etc`, `/root`, `/usr`, `/proc`, `/sys`, `/dev`,
+  `/boot`, `/var/log`, `C:\Windows`, `C:\Program Files` and similar) is refused: `AUTH_SCOPE_SENSITIVE` for auth
+  files, `TARGET_SENSITIVE` for `--self-repo`. Project folders below the shared roots (`/tmp/project`,
+  `/var/www/site`) still work.
+- Optional signer: set `SPAWN_SEC_REVIEW_AUTH_KEY` and every auth file must carry `"signature"`, the
+  HMAC-SHA256 hex of the file's other fields as canonical JSON. Create it with
+  `python3 -c 'import json,os,scope; d=json.load(open("scope.json")); d["signature"]=scope.sign_auth(d, os.environ["SPAWN_SEC_REVIEW_AUTH_KEY"]); print(json.dumps(d))'`
+  from this folder. A missing, wrong or stale signature is refused with `AUTH_SIGNATURE_INVALID`. Without the
+  key, auth files are operator attestations, as before.
 - The auth file must contain `authorized_by` (string), `date`, `scope_paths` (list of existing local paths,
   relative ones resolve against the auth file's folder) and `expires_at` (ISO date or datetime; a bare date
   is valid through the end of that day). Missing, malformed, expired, future-dated, or out-of-scope
