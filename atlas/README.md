@@ -1,5 +1,9 @@
 # ATLAS
 
+<p align="center">
+  <img src="assets/atlas.jpg" alt="ATLAS, a red pixel robot" width="240">
+</p>
+
 ATLAS is a personal, offline-first local AI agent that runs entirely on your own
 machine with zero cloud dependency. It pairs a small local language model with a
 library of composable "bricks" and a **brick factory** that can assemble, test,
