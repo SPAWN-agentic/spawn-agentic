@@ -21,9 +21,19 @@ and even extend its own tooling, all offline.
 
 ## Requirements
 
-Python 3. No third-party packages required. For real model answers, a local
-`llama-server` (e.g. a small Qwen or Llama GGUF model) on `127.0.0.1:8080`.
+- Python 3. No third-party packages required.
+- A local model. ATLAS does not ship model weights, so you need at least one GGUF model for real answers.
+  - Baseline (required): Qwen2.5-Coder-0.5B-Instruct, Q4_K_M GGUF, about 600 MB of RAM. Download it from [Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF).
+  - Recommended main brain: Qwen2.5-1.5B-Instruct, Q4_K_M GGUF, about 1.5 GB of RAM. Download it from [Qwen/Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). ATLAS loads one model at a time, so 4 GB of RAM is enough.
+- `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp/releases), serving on `127.0.0.1:8080`.
 
+## Model setup
+
+1. Put the `.gguf` file or files in `atlas/brain/models/`.
+2. Put `llama-server` in `atlas/brain/bin/<os>/` (`win`, `mac` or `linux`), or anywhere on your PATH.
+3. Launch ATLAS. It finds the models automatically, or you can pick one in Settings.
+
+The test suite and `--mock` mode run without a model.
 ## Run
 
 From the `atlas/` directory:
