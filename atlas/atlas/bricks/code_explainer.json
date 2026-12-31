@@ -1,0 +1,21 @@
+{
+  "name": "Code explainer",
+  "summary": "Reads a Python file and lists its functions, how many imports it has, and how many decision points it has.",
+  "category": "code",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "example.py",
+      "description": "Python file to explain"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "SOURCE_FILE",
+      "description": "Python file to explain"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

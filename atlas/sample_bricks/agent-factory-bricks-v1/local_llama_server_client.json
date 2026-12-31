@@ -1,0 +1,43 @@
+{
+  "name": "local_llama_server_client",
+  "summary": "Client for a local llama-server; simulated offline by default, live only when explicitly enabled with approval.",
+  "category": "llm",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "local_llama_server_client_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "SIMULATE",
+      "description": "True means offline simulated replies, no network."
+    },
+    {
+      "name": "ENABLE_LIVE_CONNECTION",
+      "description": "Must be True, with approval, to connect to a local llama-server."
+    },
+    {
+      "name": "SERVER_URL",
+      "description": "Local llama-server base URL."
+    },
+    {
+      "name": "MODEL_NAME",
+      "description": "Model name sent to the local server."
+    },
+    {
+      "name": "TIMEOUT_SECONDS",
+      "description": "Network timeout for live mode."
+    }
+  ],
+  "safety_level": "device_io",
+  "approval_required": true,
+  "provides": [
+    "local_llama_server_client"
+  ],
+  "requires": [
+    "config_loader"
+  ]
+}

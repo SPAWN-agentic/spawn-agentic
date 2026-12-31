@@ -1,0 +1,27 @@
+{
+  "name": "markdown_to_html",
+  "summary": "Convert simple Markdown (headings, bold, lists) to HTML.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "markdown_to_html_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "WRAP_DOCUMENT",
+      "description": "Wrap in html/body tags"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "markdown_to_html"
+  ],
+  "requires": [],
+  "sample_input": "markdown_to_html_sample_input.txt",
+  "expected_output": "markdown_to_html_expected_output.txt"
+}

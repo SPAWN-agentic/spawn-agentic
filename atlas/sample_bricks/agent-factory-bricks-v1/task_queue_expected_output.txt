@@ -1,0 +1,5 @@
+order: fifo
+done: index files
+done: build report
+done: send summary
+processed: 3

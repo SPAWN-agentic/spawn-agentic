@@ -1,0 +1,2 @@
+[INFO] agent started
+write_log_file: false

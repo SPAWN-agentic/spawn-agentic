@@ -1,0 +1,32 @@
+{
+  "name": "task_queue",
+  "summary": "In-memory FIFO task queue that processes tasks in order.",
+  "category": "queue",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "task_queue_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "MAX_QUEUE_SIZE",
+      "description": "Maximum queued tasks."
+    },
+    {
+      "name": "PROCESS_ORDER",
+      "description": "Processing order label."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "task_queue"
+  ],
+  "requires": [
+    "logging_setup",
+    "retry_backoff_helper"
+  ]
+}

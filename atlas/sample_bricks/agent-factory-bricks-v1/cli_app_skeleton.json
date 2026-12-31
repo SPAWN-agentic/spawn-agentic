@@ -1,0 +1,32 @@
+{
+  "name": "cli_app_skeleton",
+  "summary": "Small command-line app skeleton with subcommand dispatch.",
+  "category": "cli",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "cli_app_skeleton_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "APP_NAME",
+      "description": "Name shown in CLI output."
+    },
+    {
+      "name": "DEFAULT_COMMAND",
+      "description": "Command used when none is given."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "cli_app_skeleton"
+  ],
+  "requires": [
+    "config_loader",
+    "logging_setup"
+  ]
+}

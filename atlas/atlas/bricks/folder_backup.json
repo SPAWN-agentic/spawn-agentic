@@ -1,0 +1,35 @@
+{
+  "name": "Folder backup",
+  "summary": "Creates and verifies a timestamped ZIP backup of a folder.",
+  "category": "files",
+  "inputs": [
+    {
+      "name": "folder",
+      "type": "path",
+      "default": ".",
+      "description": "Folder to back up"
+    },
+    {
+      "name": "backup_dir",
+      "type": "path",
+      "default": "atlas-zip-backups",
+      "description": "Folder where the ZIP file is saved"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "FOLDER",
+      "description": "Folder to back up"
+    },
+    {
+      "name": "BACKUP_DIR",
+      "description": "Where backups are saved"
+    },
+    {
+      "name": "SKIP_DIRS",
+      "description": "Folder names left out of the backup"
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true
+}

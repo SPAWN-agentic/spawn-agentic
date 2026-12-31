@@ -31,6 +31,10 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 [wraith/](wraith/) holds WRAITH V3.1.1 (CAT Harness), a private, local security monitor for one owner's own computer. Code answers exact commands, and an optional small local model explains results. Checks only report until the owner grants them and arms a response. Setup, usage, and tests are in [wraith/README.md](wraith/README.md).
 
+## ATLAS
+
+[atlas/](atlas/) holds ATLAS v1.7.0, an offline-first local AI agent that runs on your own machine with no cloud dependency. It pairs a small local language model with a library of composable bricks and a brick factory that assembles and tests projects from a recipe. It needs only Python 3 and the standard library. Setup, usage, and tests are in [atlas/README.md](atlas/README.md).
+
 ## Bots
 
 [bots/](bots/) holds the single-skill bots, [team-roster](bots/team-roster/SKILL.md), [iterative-calibration](bots/iterative-calibration/SKILL.md), and [software-engineer](bots/software-engineer/SKILL.md). Each operational bot has a first-run introduction for a new owner. `lead-capture`, `spreadsheet-cleanup`, and `software-engineer` also keep a helper script in `scripts/`. See [bots/README.md](bots/README.md).

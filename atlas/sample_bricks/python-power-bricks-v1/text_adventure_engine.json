@@ -1,0 +1,35 @@
+{
+  "name": "text_adventure_engine",
+  "summary": "Tiny text adventure engine; input is one command per line.",
+  "category": "game",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "text_adventure_engine_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "START_ROOM",
+      "description": "Starting room"
+    },
+    {
+      "name": "WIN_ITEM",
+      "description": "Item needed to win"
+    },
+    {
+      "name": "ROOMS",
+      "description": "Room definitions: description, exits, items"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "text_adventure_engine"
+  ],
+  "requires": [],
+  "sample_input": "text_adventure_engine_sample_input.txt",
+  "expected_output": "text_adventure_engine_expected_output.txt"
+}

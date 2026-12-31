@@ -1,0 +1,5 @@
+take
+east
+take
+inventory
+quit

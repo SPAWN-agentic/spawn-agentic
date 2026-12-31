@@ -1,0 +1,25 @@
+{
+  "name": "File organizer",
+  "summary": "Groups files into folders by file extension. Previews changes by default.",
+  "category": "files",
+  "inputs": [
+    {
+      "name": "folder",
+      "type": "path",
+      "default": ".",
+      "description": "Folder whose top-level files will be organized"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "FOLDER",
+      "description": "Folder to organize"
+    },
+    {
+      "name": "DRY_RUN",
+      "description": "True previews the moves; False moves files. Existing files are never overwritten."
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true
+}

@@ -1,0 +1,39 @@
+{
+  "name": "JSON formatter",
+  "summary": "Checks JSON, prints it neatly, and summarizes its contents. Can save a separate copy.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "data.json",
+      "description": "JSON file to read"
+    },
+    {
+      "name": "output",
+      "type": "path",
+      "default": "",
+      "description": "Optional new file for formatted output"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "JSON_FILE",
+      "description": "JSON file to read"
+    },
+    {
+      "name": "OUTPUT_FILE",
+      "description": "Optional new output file; existing files are never overwritten"
+    },
+    {
+      "name": "INDENT",
+      "description": "Spaces used for indentation"
+    },
+    {
+      "name": "SORT_KEYS",
+      "description": "Sort object keys alphabetically"
+    }
+  ],
+  "safety_level": "optional_write",
+  "approval_required": true
+}

@@ -1,0 +1,16 @@
+import unittest
+from module import add
+
+class TestAdd(unittest.TestCase):
+    def test_case_1(self):
+        result = add(1, 1)
+        self.assertIsNotNone(result)
+    def test_case_2(self):
+        result = add(2, 2)
+        self.assertIsNotNone(result)
+    def test_case_3(self):
+        result = add(3, 3)
+        self.assertIsNotNone(result)
+
+if __name__ == "__main__":
+    unittest.main()

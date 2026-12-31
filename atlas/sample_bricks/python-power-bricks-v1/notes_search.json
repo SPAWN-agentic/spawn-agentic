@@ -1,0 +1,31 @@
+{
+  "name": "notes_search",
+  "summary": "Search notes; first line is query, notes separated by ---.",
+  "category": "productivity",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "notes_search_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "CASE_SENSITIVE",
+      "description": "Case-sensitive search"
+    },
+    {
+      "name": "MAX_RESULTS",
+      "description": "Maximum matches shown"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "notes_search"
+  ],
+  "requires": [],
+  "sample_input": "notes_search_sample_input.txt",
+  "expected_output": "notes_search_expected_output.txt"
+}

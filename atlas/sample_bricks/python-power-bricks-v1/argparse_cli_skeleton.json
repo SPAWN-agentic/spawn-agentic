@@ -1,0 +1,31 @@
+{
+  "name": "argparse_cli_skeleton",
+  "summary": "argparse CLI skeleton with a greeting command.",
+  "category": "cli",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "argparse_cli_skeleton_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DEFAULT_NAME",
+      "description": "Name used if input empty"
+    },
+    {
+      "name": "GREETING",
+      "description": "Greeting word"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "argparse_cli_skeleton"
+  ],
+  "requires": [],
+  "sample_input": "argparse_cli_skeleton_sample_input.txt",
+  "expected_output": "argparse_cli_skeleton_expected_output.txt"
+}

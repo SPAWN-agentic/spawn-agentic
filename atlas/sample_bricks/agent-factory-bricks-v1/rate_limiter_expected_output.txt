@@ -1,0 +1,6 @@
+request 1: allowed
+request 2: allowed
+request 3: allowed
+request 4: denied
+request 5: denied
+allowed: 3/5 per 60s

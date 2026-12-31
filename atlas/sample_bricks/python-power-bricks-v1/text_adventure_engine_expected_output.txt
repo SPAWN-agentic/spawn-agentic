@@ -1,0 +1,7 @@
+A stone hall.
+took key
+A glittering vault.
+took gem
+inventory: key, gem
+bye
+you win

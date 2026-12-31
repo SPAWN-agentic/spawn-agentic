@@ -1,0 +1,27 @@
+{
+  "name": "calendar_date_utilities",
+  "summary": "Date utilities; input YYYY-MM-DD.",
+  "category": "utilities",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "calendar_date_utilities_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "ADD_DAYS",
+      "description": "Days to add for the +N line"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "calendar_date_utilities"
+  ],
+  "requires": [],
+  "sample_input": "calendar_date_utilities_sample_input.txt",
+  "expected_output": "calendar_date_utilities_expected_output.txt"
+}

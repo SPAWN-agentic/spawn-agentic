@@ -1,0 +1,30 @@
+{
+  "name": "tool_registry",
+  "summary": "Register named tools with descriptions and list them sorted.",
+  "category": "tools",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "tool_registry_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "ALLOW_DUPLICATES",
+      "description": "Allow registering the same tool name twice."
+    },
+    {
+      "name": "SORT_TOOLS",
+      "description": "Sort tools by name when listing."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "tool_registry"
+  ],
+  "requires": [],
+  "original_id": "tool_registry"
+}

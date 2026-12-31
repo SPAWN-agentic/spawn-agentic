@@ -1,0 +1,36 @@
+{
+  "name": "prompt_template_store",
+  "summary": "Store and render prompt templates with named placeholders.",
+  "category": "prompts",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "prompt_template_store_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TEMPLATE_DIR",
+      "description": "Folder for saved templates when writing is enabled."
+    },
+    {
+      "name": "DEFAULT_TEMPLATE",
+      "description": "Template used when none is given."
+    },
+    {
+      "name": "WRITE_TEMPLATES",
+      "description": "True saves templates to disk; requires approval."
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "prompt_template_store"
+  ],
+  "requires": [
+    "config_loader",
+    "jsonl_memory_store"
+  ]
+}

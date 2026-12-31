@@ -1,0 +1,31 @@
+{
+  "name": "log_file_parser",
+  "summary": "Parse log lines and summarize counts by level.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "log_file_parser_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "LEVELS",
+      "description": "Levels to count"
+    },
+    {
+      "name": "SHOW_ERRORS",
+      "description": "List error messages"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "log_file_parser"
+  ],
+  "requires": [],
+  "sample_input": "log_file_parser_sample_input.txt",
+  "expected_output": "log_file_parser_expected_output.txt"
+}

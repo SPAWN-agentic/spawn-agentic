@@ -1,0 +1,4 @@
+files: 2
+total_bytes: 13
+big.txt: 10
+small.txt: 3

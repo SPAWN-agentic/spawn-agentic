@@ -1,0 +1,8 @@
+words: 7
+sentences: 2
+avg_word_len: 3.14
+the: 2
+cat: 2
+sat: 1
+ran: 1
+fast: 1

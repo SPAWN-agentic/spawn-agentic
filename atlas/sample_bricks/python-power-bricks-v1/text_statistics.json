@@ -1,0 +1,31 @@
+{
+  "name": "text_statistics",
+  "summary": "Word, sentence, and reading statistics for text.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "text_statistics_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TOP_WORDS",
+      "description": "Most common words to show"
+    },
+    {
+      "name": "MIN_WORD_LEN",
+      "description": "Minimum word length counted"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "text_statistics"
+  ],
+  "requires": [],
+  "sample_input": "text_statistics_sample_input.txt",
+  "expected_output": "text_statistics_expected_output.txt"
+}

@@ -1,0 +1,31 @@
+{
+  "name": "sqlite_readonly_query_runner",
+  "summary": "Run a read-only SELECT query (demo in-memory DB if DB_PATH empty).",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "sqlite_readonly_query_runner_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DB_PATH",
+      "description": "SQLite file to open read-only; empty = demo data"
+    },
+    {
+      "name": "MAX_ROWS",
+      "description": "Maximum rows printed"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "sqlite_readonly_query_runner"
+  ],
+  "requires": [],
+  "sample_input": "sqlite_readonly_query_runner_sample_input.txt",
+  "expected_output": "sqlite_readonly_query_runner_expected_output.txt"
+}

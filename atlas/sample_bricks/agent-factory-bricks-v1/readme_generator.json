@@ -1,0 +1,36 @@
+{
+  "name": "readme_generator",
+  "summary": "Generate README markdown to stdout; writes a file only when enabled.",
+  "category": "docs",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "readme_generator_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "PROJECT_NAME",
+      "description": "Project name used as the README title."
+    },
+    {
+      "name": "INCLUDE_USAGE",
+      "description": "Include a usage section."
+    },
+    {
+      "name": "WRITE_README",
+      "description": "True writes README.md; requires approval."
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "readme_generator"
+  ],
+  "requires": [
+    "config_loader"
+  ],
+  "original_id": "readme_generator"
+}

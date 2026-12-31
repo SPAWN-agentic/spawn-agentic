@@ -1,0 +1,5 @@
+agent_loop: goal=summarize notes
+step 1: plan
+step 2: act tool=echo
+step 3: observe done
+stop: condition met

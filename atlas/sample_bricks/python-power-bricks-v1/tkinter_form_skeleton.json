@@ -1,0 +1,35 @@
+{
+  "name": "tkinter_form_skeleton",
+  "summary": "Tkinter form app skeleton (set RUN_GUI=True to launch).",
+  "category": "gui",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "tkinter_form_skeleton_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "RUN_GUI",
+      "description": "Launch the window"
+    },
+    {
+      "name": "FIELDS",
+      "description": "Form field labels"
+    },
+    {
+      "name": "WINDOW_TITLE",
+      "description": "Window title"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "tkinter_form_skeleton"
+  ],
+  "requires": [],
+  "sample_input": "tkinter_form_skeleton_sample_input.txt",
+  "expected_output": "tkinter_form_skeleton_expected_output.txt"
+}

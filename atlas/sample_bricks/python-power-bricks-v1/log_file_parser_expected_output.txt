@@ -1,0 +1,4 @@
+INFO: 2
+WARNING: 1
+ERROR: 1
+error: disk full

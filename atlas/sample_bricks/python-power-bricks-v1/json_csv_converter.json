@@ -1,0 +1,31 @@
+{
+  "name": "json_csv_converter",
+  "summary": "Convert JSON list-of-objects to CSV, or CSV to JSON.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "json_csv_converter_sample_input.json",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "INDENT",
+      "description": "JSON indent when outputting JSON"
+    },
+    {
+      "name": "DELIMITER",
+      "description": "CSV delimiter"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "json_csv_converter"
+  ],
+  "requires": [],
+  "sample_input": "json_csv_converter_sample_input.json",
+  "expected_output": "json_csv_converter_expected_output.txt"
+}

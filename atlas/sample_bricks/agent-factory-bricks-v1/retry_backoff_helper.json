@@ -1,0 +1,35 @@
+{
+  "name": "retry_backoff_helper",
+  "summary": "Retry with exponential backoff; simulated deterministically with no real sleeping in sample mode.",
+  "category": "reliability",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "retry_backoff_helper_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "MAX_RETRIES",
+      "description": "Maximum retry attempts."
+    },
+    {
+      "name": "BASE_DELAY_SECONDS",
+      "description": "Base delay doubled each retry."
+    },
+    {
+      "name": "SIMULATE_FAILURES",
+      "description": "Fail this many times before succeeding in simulation."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "retry_backoff_helper"
+  ],
+  "requires": [
+    "logging_setup"
+  ]
+}

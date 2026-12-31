@@ -1,0 +1,32 @@
+{
+  "name": "agent_loop_skeleton",
+  "summary": "Agent loop with tools and a stop condition.",
+  "category": "agent",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "agent_loop_skeleton_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "MAX_STEPS",
+      "description": "Maximum loop steps before stopping."
+    },
+    {
+      "name": "STOP_WORD",
+      "description": "Word that signals the goal is complete."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "agent_loop_skeleton"
+  ],
+  "requires": [
+    "tool_registry",
+    "local_llama_server_client"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "name": "sched_task_timer",
+  "summary": "Run a delayed task with sched (delay from input seconds).",
+  "category": "automation",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "sched_task_timer_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DEFAULT_DELAY",
+      "description": "Delay seconds if input empty"
+    },
+    {
+      "name": "TASK_MESSAGE",
+      "description": "Message when task fires"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "sched_task_timer"
+  ],
+  "requires": [],
+  "sample_input": "sched_task_timer_sample_input.txt",
+  "expected_output": "sched_task_timer_expected_output.txt"
+}

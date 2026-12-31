@@ -1,0 +1,40 @@
+{
+  "name": "logging_setup",
+  "summary": "Deterministic log formatting; optional file logging only when enabled.",
+  "category": "logging",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "logging_setup_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "LOG_LEVEL",
+      "description": "Default log level label."
+    },
+    {
+      "name": "LOG_FORMAT",
+      "description": "Format string with level and message."
+    },
+    {
+      "name": "WRITE_LOG_FILE",
+      "description": "True also writes to a log file; requires approval."
+    },
+    {
+      "name": "LOG_FILENAME",
+      "description": "Log file used when writing is enabled."
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "logging_setup"
+  ],
+  "requires": [
+    "config_loader"
+  ],
+  "original_id": "logging_setup"
+}

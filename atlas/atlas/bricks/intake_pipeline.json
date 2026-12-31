@@ -1,0 +1,29 @@
+{
+  "name": "Intake pipeline",
+  "summary": "Reads a list of records and labels each one process, duplicate, or human review. Prints the labels and does not change the file.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "records.json",
+      "description": "JSON list of intake records"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "RECORDS_FILE",
+      "description": "JSON list of records to route"
+    },
+    {
+      "name": "EMAIL_FIELD",
+      "description": "Field used as the email"
+    },
+    {
+      "name": "AMOUNT_FIELD",
+      "description": "Field used as the amount"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

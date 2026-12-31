@@ -1,0 +1,2 @@
+name=Alex
+template=Hello {name}, welcome to ATLAS

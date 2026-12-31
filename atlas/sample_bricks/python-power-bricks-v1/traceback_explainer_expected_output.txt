@@ -1,0 +1,3 @@
+error: NameError
+message: name 'total' is not defined
+tip: Check spelling and that the name is defined before use.

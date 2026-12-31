@@ -1,0 +1,2 @@
+Hello Alex, welcome to ATLAS
+write_templates: false
