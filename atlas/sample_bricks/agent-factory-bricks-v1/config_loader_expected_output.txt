@@ -1,0 +1,3 @@
+app_name=atlas
+debug=True
+keys: 2

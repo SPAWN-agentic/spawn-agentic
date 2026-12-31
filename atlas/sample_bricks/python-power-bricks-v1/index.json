@@ -1,0 +1,256 @@
+{
+  "pack": "python-power-bricks-v1",
+  "count": 25,
+  "bricks": [
+    {
+      "name": "argparse_cli_skeleton",
+      "category": "cli",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "argparse_cli_skeleton"
+      ],
+      "requires": []
+    },
+    {
+      "name": "calendar_date_utilities",
+      "category": "utilities",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "calendar_date_utilities"
+      ],
+      "requires": []
+    },
+    {
+      "name": "csv_to_sqlite_loader",
+      "category": "data",
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "csv_to_sqlite_loader"
+      ],
+      "requires": []
+    },
+    {
+      "name": "duplicate_file_finder",
+      "category": "files",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "duplicate_file_finder"
+      ],
+      "requires": []
+    },
+    {
+      "name": "extract_function_helper",
+      "category": "code",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "extract_function_helper"
+      ],
+      "requires": []
+    },
+    {
+      "name": "file_diff_viewer",
+      "category": "text",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "file_diff_viewer"
+      ],
+      "requires": []
+    },
+    {
+      "name": "folder_size_report",
+      "category": "files",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "folder_size_report"
+      ],
+      "requires": []
+    },
+    {
+      "name": "import_dependency_lister",
+      "category": "code",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "import_dependency_lister"
+      ],
+      "requires": []
+    },
+    {
+      "name": "json_csv_converter",
+      "category": "data",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "json_csv_converter"
+      ],
+      "requires": []
+    },
+    {
+      "name": "log_file_parser",
+      "category": "text",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "log_file_parser"
+      ],
+      "requires": []
+    },
+    {
+      "name": "markdown_to_html",
+      "category": "text",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "markdown_to_html"
+      ],
+      "requires": []
+    },
+    {
+      "name": "notes_search",
+      "category": "productivity",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "notes_search"
+      ],
+      "requires": []
+    },
+    {
+      "name": "password_strength_checker",
+      "category": "security",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "password_strength_checker"
+      ],
+      "requires": []
+    },
+    {
+      "name": "regex_tester",
+      "category": "text",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "regex_tester"
+      ],
+      "requires": []
+    },
+    {
+      "name": "rename_variable_ast",
+      "category": "code",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "rename_variable_ast"
+      ],
+      "requires": []
+    },
+    {
+      "name": "sched_task_timer",
+      "category": "automation",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "sched_task_timer"
+      ],
+      "requires": []
+    },
+    {
+      "name": "sqlite_readonly_query_runner",
+      "category": "data",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "sqlite_readonly_query_runner"
+      ],
+      "requires": []
+    },
+    {
+      "name": "text_adventure_engine",
+      "category": "game",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "text_adventure_engine"
+      ],
+      "requires": []
+    },
+    {
+      "name": "text_statistics",
+      "category": "text",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "text_statistics"
+      ],
+      "requires": []
+    },
+    {
+      "name": "tkinter_form_skeleton",
+      "category": "gui",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "tkinter_form_skeleton"
+      ],
+      "requires": []
+    },
+    {
+      "name": "tkinter_list_detail_skeleton",
+      "category": "gui",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "tkinter_list_detail_skeleton"
+      ],
+      "requires": []
+    },
+    {
+      "name": "todo_list_json",
+      "category": "productivity",
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "todo_list_json"
+      ],
+      "requires": []
+    },
+    {
+      "name": "traceback_explainer",
+      "category": "code",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "traceback_explainer"
+      ],
+      "requires": []
+    },
+    {
+      "name": "unit_converter",
+      "category": "utilities",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "unit_converter"
+      ],
+      "requires": []
+    },
+    {
+      "name": "unittest_generator",
+      "category": "code",
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "unittest_generator"
+      ],
+      "requires": []
+    }
+  ]
+}

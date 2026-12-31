@@ -1,0 +1,35 @@
+{
+  "name": "file_diff_viewer",
+  "summary": "Show a unified diff between two text blocks.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "file_diff_viewer_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "CONTEXT_LINES",
+      "description": "Context lines in diff"
+    },
+    {
+      "name": "FROM_LABEL",
+      "description": "Left label"
+    },
+    {
+      "name": "TO_LABEL",
+      "description": "Right label"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "file_diff_viewer"
+  ],
+  "requires": [],
+  "sample_input": "file_diff_viewer_sample_input.txt",
+  "expected_output": "file_diff_viewer_expected_output.txt"
+}

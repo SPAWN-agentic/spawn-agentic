@@ -1,0 +1,31 @@
+{
+  "name": "folder_size_report",
+  "summary": "Report total size and largest files in a folder.",
+  "category": "files",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "folder_size_report_sample_input",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TOP_N",
+      "description": "Largest files to list"
+    },
+    {
+      "name": "RECURSIVE",
+      "description": "Include subfolders"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "folder_size_report"
+  ],
+  "requires": [],
+  "sample_input": "folder_size_report_sample_input",
+  "expected_output": "folder_size_report_expected_output.txt"
+}

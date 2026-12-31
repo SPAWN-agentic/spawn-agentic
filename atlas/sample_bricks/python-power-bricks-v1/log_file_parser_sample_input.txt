@@ -1,0 +1,4 @@
+INFO start
+WARNING low disk
+INFO ready
+ERROR disk full

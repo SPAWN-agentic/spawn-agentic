@@ -1,0 +1,39 @@
+{
+  "name": "Text finder",
+  "summary": "Searches text files in a folder and its subfolders, showing matching line numbers.",
+  "category": "search",
+  "inputs": [
+    {
+      "name": "folder",
+      "type": "path",
+      "default": ".",
+      "description": "Folder to search"
+    },
+    {
+      "name": "query",
+      "type": "text",
+      "default": "print",
+      "description": "Text or regular expression to find"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "QUERY",
+      "description": "Text to search for"
+    },
+    {
+      "name": "USE_REGEX",
+      "description": "Treat the search as a regular expression"
+    },
+    {
+      "name": "IGNORE_CASE",
+      "description": "Ignore differences between capital and small letters"
+    },
+    {
+      "name": "MAX_RESULTS",
+      "description": "Maximum number of matches"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": true
+}

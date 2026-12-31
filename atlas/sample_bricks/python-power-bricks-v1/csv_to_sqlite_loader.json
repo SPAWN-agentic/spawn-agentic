@@ -1,0 +1,35 @@
+{
+  "name": "csv_to_sqlite_loader",
+  "summary": "Load a CSV file into a SQLite table.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "csv_to_sqlite_loader_sample_input.csv",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "OUTPUT_DB",
+      "description": "SQLite database file to create/update"
+    },
+    {
+      "name": "TABLE_NAME",
+      "description": "Table name"
+    },
+    {
+      "name": "REPLACE_TABLE",
+      "description": "Drop and recreate table if it exists"
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "csv_to_sqlite_loader"
+  ],
+  "requires": [],
+  "sample_input": "csv_to_sqlite_loader_sample_input.csv",
+  "expected_output": "csv_to_sqlite_loader_expected_output.txt"
+}

@@ -1,0 +1,31 @@
+{
+  "name": "import_dependency_lister",
+  "summary": "List imports used by a Python source file (ast).",
+  "category": "code",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "import_dependency_lister_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "INCLUDE_STDLIB",
+      "description": "Include standard library imports"
+    },
+    {
+      "name": "SORTED",
+      "description": "Sort output"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "import_dependency_lister"
+  ],
+  "requires": [],
+  "sample_input": "import_dependency_lister_sample_input.txt",
+  "expected_output": "import_dependency_lister_expected_output.txt"
+}

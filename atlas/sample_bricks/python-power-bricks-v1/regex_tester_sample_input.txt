@@ -1,0 +1,2 @@
+pattern=(\w+)@(\w+)\.com
+text=mail ada@example.com or grace@test.com

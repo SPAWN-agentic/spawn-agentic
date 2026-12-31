@@ -1,0 +1,36 @@
+{
+  "name": "file_watcher_task",
+  "summary": "Watch a folder for changes; deterministic simulated events in sample mode, no polling loop.",
+  "category": "automation",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "file_watcher_task_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "WATCH_FOLDER",
+      "description": "Folder that would be watched in live use."
+    },
+    {
+      "name": "POLL_INTERVAL_SECONDS",
+      "description": "Seconds between checks in live use."
+    },
+    {
+      "name": "SIMULATE_EVENTS",
+      "description": "True replays input events instead of polling."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "file_watcher_task"
+  ],
+  "requires": [
+    "task_queue",
+    "logging_setup"
+  ]
+}

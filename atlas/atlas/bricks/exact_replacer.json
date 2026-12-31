@@ -1,0 +1,41 @@
+{
+  "name": "Exact replacer",
+  "summary": "Replaces one exact piece of text and prints the result. It refuses if the old text is missing or appears more than once. It does not save the file.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "notes.txt",
+      "description": "Text file to read"
+    },
+    {
+      "name": "old",
+      "type": "text",
+      "default": "old",
+      "description": "Exact text that must appear once"
+    },
+    {
+      "name": "new",
+      "type": "text",
+      "default": "new",
+      "description": "Replacement text"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TEXT_FILE",
+      "description": "Text file to read"
+    },
+    {
+      "name": "OLD_TEXT",
+      "description": "Exact text to find"
+    },
+    {
+      "name": "NEW_TEXT",
+      "description": "Replacement text"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

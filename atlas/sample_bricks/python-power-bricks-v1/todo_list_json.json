@@ -1,0 +1,27 @@
+{
+  "name": "todo_list_json",
+  "summary": "To-do list stored in a JSON file; input lines: add X / done N / list.",
+  "category": "productivity",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "todo_list_json_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TODO_FILE",
+      "description": "JSON file storing tasks"
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "todo_list_json"
+  ],
+  "requires": [],
+  "sample_input": "todo_list_json_sample_input.txt",
+  "expected_output": "todo_list_json_expected_output.txt"
+}

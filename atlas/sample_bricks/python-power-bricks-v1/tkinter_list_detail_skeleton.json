@@ -1,0 +1,35 @@
+{
+  "name": "tkinter_list_detail_skeleton",
+  "summary": "Tkinter list + detail app skeleton (set RUN_GUI=True to launch).",
+  "category": "gui",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "tkinter_list_detail_skeleton_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "RUN_GUI",
+      "description": "Launch the window"
+    },
+    {
+      "name": "ITEMS",
+      "description": "List items"
+    },
+    {
+      "name": "WINDOW_TITLE",
+      "description": "Window title"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "tkinter_list_detail_skeleton"
+  ],
+  "requires": [],
+  "sample_input": "tkinter_list_detail_skeleton_sample_input.txt",
+  "expected_output": "tkinter_list_detail_skeleton_expected_output.txt"
+}

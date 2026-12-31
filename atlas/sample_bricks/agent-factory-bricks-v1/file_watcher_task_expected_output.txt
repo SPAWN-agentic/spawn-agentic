@@ -1,0 +1,4 @@
+watching: watched
+event: created notes.txt
+event: changed notes.txt
+events: 2

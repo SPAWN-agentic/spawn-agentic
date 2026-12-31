@@ -1,0 +1,31 @@
+{
+  "name": "regex_tester",
+  "summary": "Test a regex pattern against text and list matches.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "regex_tester_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "IGNORE_CASE",
+      "description": "Case-insensitive matching"
+    },
+    {
+      "name": "SHOW_GROUPS",
+      "description": "Show capture groups"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "regex_tester"
+  ],
+  "requires": [],
+  "sample_input": "regex_tester_sample_input.txt",
+  "expected_output": "regex_tester_expected_output.txt"
+}

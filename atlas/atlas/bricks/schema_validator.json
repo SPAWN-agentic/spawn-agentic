@@ -1,0 +1,31 @@
+{
+  "name": "Schema validator",
+  "summary": "Checks a JSON object against a small schema of required fields and types, and prints any problems.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "data.json",
+      "description": "JSON object to check"
+    },
+    {
+      "name": "schema",
+      "type": "path",
+      "default": "schema.json",
+      "description": "Schema of field names, types, and whether each is required"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DATA_FILE",
+      "description": "JSON object to check"
+    },
+    {
+      "name": "SCHEMA_FILE",
+      "description": "Schema file"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

@@ -1,0 +1,39 @@
+{
+  "name": "tkinter_app_skeleton",
+  "summary": "Tkinter GUI skeleton; headless-safe by default, GUI only when RUN_GUI is enabled.",
+  "category": "gui",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "tkinter_app_skeleton_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "RUN_GUI",
+      "description": "True opens the Tkinter window; False prints readiness only."
+    },
+    {
+      "name": "WINDOW_TITLE",
+      "description": "Window title."
+    },
+    {
+      "name": "WINDOW_WIDTH",
+      "description": "Window width in pixels."
+    },
+    {
+      "name": "WINDOW_HEIGHT",
+      "description": "Window height in pixels."
+    }
+  ],
+  "safety_level": "device_io",
+  "approval_required": true,
+  "provides": [
+    "tkinter_app_skeleton"
+  ],
+  "requires": [
+    "config_loader"
+  ]
+}

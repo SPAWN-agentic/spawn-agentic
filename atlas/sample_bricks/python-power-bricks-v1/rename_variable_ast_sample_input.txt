@@ -1,0 +1,3 @@
+# rename: x -> total
+x = 1 + 2
+print(x)

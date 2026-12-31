@@ -1,0 +1,31 @@
+{
+  "name": "golden_test_harness",
+  "summary": "Compare actual output lines against golden expected lines and report passes.",
+  "category": "testing",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "golden_test_harness_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "STRICT_MATCH",
+      "description": "Require exact string matches."
+    },
+    {
+      "name": "SHOW_PASSES",
+      "description": "Print a line for each passing case."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "golden_test_harness"
+  ],
+  "requires": [
+    "config_loader"
+  ]
+}

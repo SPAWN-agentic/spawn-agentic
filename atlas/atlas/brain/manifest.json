@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "ram_budget_mb": 4096,
+  "max_concurrent_models": 1,
+  "sequential_swap_required": true,
+  "slots": {
+    "main_1_5b": {
+      "role": "primary_reasoner_and_reviewer",
+      "active_candidate": "qwen2.5-1.5b-instruct",
+      "candidates": [
+        {
+          "id": "qwen2.5-1.5b-instruct",
+          "name": "Qwen2.5-1.5B-Instruct",
+          "quantization": "Q4_K_M",
+          "filename": "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+          "estimated_ram_mb": 1450,
+          "strengths": [
+            "general_reasoning",
+            "explanation",
+            "library_synthesis",
+            "review"
+          ]
+        },
+        {
+          "id": "qwen2.5-coder-1.5b",
+          "name": "Qwen2.5-Coder-1.5B-Instruct",
+          "quantization": "Q4_K_M",
+          "filename": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+          "estimated_ram_mb": 1450,
+          "strengths": [
+            "code_review",
+            "python_syntax",
+            "refactoring",
+            "debugging"
+          ]
+        }
+      ]
+    },
+    "sub_0_5b": {
+      "role": "boilerplate_coding_subagent",
+      "idle_by_default": true,
+      "model": {
+        "id": "qwen2.5-coder-0.5b",
+        "name": "Qwen2.5-Coder-0.5B-Instruct",
+        "quantization": "Q4_K_M",
+        "filename": "Qwen2.5-Coder-0.5B-Instruct-Q4_K_M.gguf",
+        "estimated_ram_mb": 580,
+        "strengths": [
+          "boilerplate_generation",
+          "small_functions",
+          "scaffolding"
+        ]
+      }
+    }
+  },
+  "runtime_binaries": {
+    "win": [
+      "llama-server.exe",
+      "llama-cli.exe"
+    ],
+    "mac": [
+      "llama-server",
+      "llama-cli"
+    ],
+    "linux": [
+      "llama-server",
+      "llama-cli"
+    ]
+  }
+}

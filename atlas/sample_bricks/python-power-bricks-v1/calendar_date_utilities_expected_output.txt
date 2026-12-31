@@ -1,0 +1,5 @@
+date: 2026-12-30
+weekday: Wednesday
+plus_7_days: 2027-01-06
+days_in_month: 31
+leap_year: False

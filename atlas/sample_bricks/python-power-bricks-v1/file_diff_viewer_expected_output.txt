@@ -1,0 +1,6 @@
+--- before
++++ after
+@@ -1,2 +1,2 @@
+ hello
+-world
++there

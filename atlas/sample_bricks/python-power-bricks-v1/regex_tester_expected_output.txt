@@ -1,0 +1,4 @@
+match: ada@example.com at 5-20
+groups: ada, example
+match: grace@test.com at 24-38
+groups: grace, test

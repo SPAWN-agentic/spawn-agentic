@@ -1,0 +1,35 @@
+{
+  "name": "rate_limiter",
+  "summary": "Fixed-window rate limiter simulated deterministically with no sleeping.",
+  "category": "reliability",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "rate_limiter_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "MAX_REQUESTS",
+      "description": "Requests allowed per window."
+    },
+    {
+      "name": "WINDOW_SECONDS",
+      "description": "Window length in seconds."
+    },
+    {
+      "name": "SIMULATE_REQUESTS",
+      "description": "Requests simulated when no input is given."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "rate_limiter"
+  ],
+  "requires": [
+    "config_loader"
+  ]
+}

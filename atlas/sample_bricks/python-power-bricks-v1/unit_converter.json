@@ -1,0 +1,31 @@
+{
+  "name": "unit_converter",
+  "summary": "Convert units; input like: 100 cm to m.",
+  "category": "utilities",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "unit_converter_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DECIMALS",
+      "description": "Decimal places, trailing zeros trimmed"
+    },
+    {
+      "name": "FACTORS",
+      "description": "Conversion factors to base unit per unit name"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "unit_converter"
+  ],
+  "requires": [],
+  "sample_input": "unit_converter_sample_input.txt",
+  "expected_output": "unit_converter_expected_output.txt"
+}

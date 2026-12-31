@@ -1,0 +1,614 @@
+{
+  "pack": "atlas-agent-factory-bricks-v1",
+  "version": 1,
+  "bricks": [
+    {
+      "name": "agent_loop_skeleton",
+      "summary": "Agent loop with tools and a stop condition.",
+      "category": "agent",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "agent_loop_skeleton_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "MAX_STEPS",
+          "description": "Maximum loop steps before stopping."
+        },
+        {
+          "name": "STOP_WORD",
+          "description": "Word that signals the goal is complete."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "agent_loop_skeleton"
+      ],
+      "requires": [
+        "tool_registry",
+        "local_llama_server_client"
+      ],
+      "files": [
+        "agent_loop_skeleton.py",
+        "agent_loop_skeleton.json",
+        "agent_loop_skeleton_sample_input.txt",
+        "agent_loop_skeleton_expected_output.txt"
+      ]
+    },
+    {
+      "name": "tool_registry",
+      "summary": "Register named tools with descriptions and list them sorted.",
+      "category": "tools",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "tool_registry_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "ALLOW_DUPLICATES",
+          "description": "Allow registering the same tool name twice."
+        },
+        {
+          "name": "SORT_TOOLS",
+          "description": "Sort tools by name when listing."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "tool_registry"
+      ],
+      "requires": [],
+      "files": [
+        "tool_registry.py",
+        "tool_registry.json",
+        "tool_registry_sample_input.txt",
+        "tool_registry_expected_output.txt"
+      ]
+    },
+    {
+      "name": "local_llama_server_client",
+      "summary": "Client for a local llama-server; simulated offline by default, live only when explicitly enabled with approval.",
+      "category": "llm",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "local_llama_server_client_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "SIMULATE",
+          "description": "True means offline simulated replies, no network."
+        },
+        {
+          "name": "ENABLE_LIVE_CONNECTION",
+          "description": "Must be True, with approval, to connect to a local llama-server."
+        },
+        {
+          "name": "SERVER_URL",
+          "description": "Local llama-server base URL."
+        },
+        {
+          "name": "MODEL_NAME",
+          "description": "Model name sent to the local server."
+        },
+        {
+          "name": "TIMEOUT_SECONDS",
+          "description": "Network timeout for live mode."
+        }
+      ],
+      "safety_level": "device_io",
+      "approval_required": true,
+      "provides": [
+        "local_llama_server_client"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "local_llama_server_client.py",
+        "local_llama_server_client.json",
+        "local_llama_server_client_sample_input.txt",
+        "local_llama_server_client_expected_output.txt"
+      ]
+    },
+    {
+      "name": "jsonl_memory_store",
+      "summary": "Append-only JSON-lines memory store; in-memory in sample mode unless writing is enabled.",
+      "category": "memory",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "jsonl_memory_store_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "STORE_FILENAME",
+          "description": "JSONL file used when writing is enabled."
+        },
+        {
+          "name": "MAX_RECORDS",
+          "description": "Maximum records kept in memory."
+        },
+        {
+          "name": "WRITE_TO_DISK",
+          "description": "True writes records to STORE_FILENAME; requires approval."
+        }
+      ],
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "jsonl_memory_store"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "jsonl_memory_store.py",
+        "jsonl_memory_store.json",
+        "jsonl_memory_store_sample_input.txt",
+        "jsonl_memory_store_expected_output.txt"
+      ]
+    },
+    {
+      "name": "golden_test_harness",
+      "summary": "Compare actual output lines against golden expected lines and report passes.",
+      "category": "testing",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "golden_test_harness_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "STRICT_MATCH",
+          "description": "Require exact string matches."
+        },
+        {
+          "name": "SHOW_PASSES",
+          "description": "Print a line for each passing case."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "golden_test_harness"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "golden_test_harness.py",
+        "golden_test_harness.json",
+        "golden_test_harness_sample_input.txt",
+        "golden_test_harness_expected_output.txt"
+      ]
+    },
+    {
+      "name": "cli_app_skeleton",
+      "summary": "Small command-line app skeleton with subcommand dispatch.",
+      "category": "cli",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "cli_app_skeleton_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "APP_NAME",
+          "description": "Name shown in CLI output."
+        },
+        {
+          "name": "DEFAULT_COMMAND",
+          "description": "Command used when none is given."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "cli_app_skeleton"
+      ],
+      "requires": [
+        "config_loader",
+        "logging_setup"
+      ],
+      "files": [
+        "cli_app_skeleton.py",
+        "cli_app_skeleton.json",
+        "cli_app_skeleton_sample_input.txt",
+        "cli_app_skeleton_expected_output.txt"
+      ]
+    },
+    {
+      "name": "tkinter_app_skeleton",
+      "summary": "Tkinter GUI skeleton; headless-safe by default, GUI only when RUN_GUI is enabled.",
+      "category": "gui",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "tkinter_app_skeleton_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "RUN_GUI",
+          "description": "True opens the Tkinter window; False prints readiness only."
+        },
+        {
+          "name": "WINDOW_TITLE",
+          "description": "Window title."
+        },
+        {
+          "name": "WINDOW_WIDTH",
+          "description": "Window width in pixels."
+        },
+        {
+          "name": "WINDOW_HEIGHT",
+          "description": "Window height in pixels."
+        }
+      ],
+      "safety_level": "device_io",
+      "approval_required": true,
+      "provides": [
+        "tkinter_app_skeleton"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "tkinter_app_skeleton.py",
+        "tkinter_app_skeleton.json",
+        "tkinter_app_skeleton_sample_input.txt",
+        "tkinter_app_skeleton_expected_output.txt"
+      ]
+    },
+    {
+      "name": "file_watcher_task",
+      "summary": "Watch a folder for changes; deterministic simulated events in sample mode, no polling loop.",
+      "category": "automation",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "file_watcher_task_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "WATCH_FOLDER",
+          "description": "Folder that would be watched in live use."
+        },
+        {
+          "name": "POLL_INTERVAL_SECONDS",
+          "description": "Seconds between checks in live use."
+        },
+        {
+          "name": "SIMULATE_EVENTS",
+          "description": "True replays input events instead of polling."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "file_watcher_task"
+      ],
+      "requires": [
+        "task_queue",
+        "logging_setup"
+      ],
+      "files": [
+        "file_watcher_task.py",
+        "file_watcher_task.json",
+        "file_watcher_task_sample_input.txt",
+        "file_watcher_task_expected_output.txt"
+      ]
+    },
+    {
+      "name": "config_loader",
+      "summary": "Load a JSON config file and print its settings sorted by key.",
+      "category": "config",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "config_loader_sample_input.json",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "DEFAULT_CONFIG_NAME",
+          "description": "Config filename used when none is given."
+        },
+        {
+          "name": "STRICT_MODE",
+          "description": "Raise on invalid config instead of using defaults."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "config_loader"
+      ],
+      "requires": [],
+      "files": [
+        "config_loader.py",
+        "config_loader.json",
+        "config_loader_sample_input.json",
+        "config_loader_expected_output.txt"
+      ]
+    },
+    {
+      "name": "logging_setup",
+      "summary": "Deterministic log formatting; optional file logging only when enabled.",
+      "category": "logging",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "logging_setup_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "LOG_LEVEL",
+          "description": "Default log level label."
+        },
+        {
+          "name": "LOG_FORMAT",
+          "description": "Format string with level and message."
+        },
+        {
+          "name": "WRITE_LOG_FILE",
+          "description": "True also writes to a log file; requires approval."
+        },
+        {
+          "name": "LOG_FILENAME",
+          "description": "Log file used when writing is enabled."
+        }
+      ],
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "logging_setup"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "logging_setup.py",
+        "logging_setup.json",
+        "logging_setup_sample_input.txt",
+        "logging_setup_expected_output.txt"
+      ]
+    },
+    {
+      "name": "readme_generator",
+      "summary": "Generate README markdown to stdout; writes a file only when enabled.",
+      "category": "docs",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "readme_generator_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "PROJECT_NAME",
+          "description": "Project name used as the README title."
+        },
+        {
+          "name": "INCLUDE_USAGE",
+          "description": "Include a usage section."
+        },
+        {
+          "name": "WRITE_README",
+          "description": "True writes README.md; requires approval."
+        }
+      ],
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "readme_generator"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "readme_generator.py",
+        "readme_generator.json",
+        "readme_generator_sample_input.txt",
+        "readme_generator_expected_output.txt"
+      ]
+    },
+    {
+      "name": "prompt_template_store",
+      "summary": "Store and render prompt templates with named placeholders.",
+      "category": "prompts",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "prompt_template_store_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "TEMPLATE_DIR",
+          "description": "Folder for saved templates when writing is enabled."
+        },
+        {
+          "name": "DEFAULT_TEMPLATE",
+          "description": "Template used when none is given."
+        },
+        {
+          "name": "WRITE_TEMPLATES",
+          "description": "True saves templates to disk; requires approval."
+        }
+      ],
+      "safety_level": "writes_files",
+      "approval_required": true,
+      "provides": [
+        "prompt_template_store"
+      ],
+      "requires": [
+        "config_loader",
+        "jsonl_memory_store"
+      ],
+      "files": [
+        "prompt_template_store.py",
+        "prompt_template_store.json",
+        "prompt_template_store_sample_input.txt",
+        "prompt_template_store_expected_output.txt"
+      ]
+    },
+    {
+      "name": "retry_backoff_helper",
+      "summary": "Retry with exponential backoff; simulated deterministically with no real sleeping in sample mode.",
+      "category": "reliability",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "retry_backoff_helper_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "MAX_RETRIES",
+          "description": "Maximum retry attempts."
+        },
+        {
+          "name": "BASE_DELAY_SECONDS",
+          "description": "Base delay doubled each retry."
+        },
+        {
+          "name": "SIMULATE_FAILURES",
+          "description": "Fail this many times before succeeding in simulation."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "retry_backoff_helper"
+      ],
+      "requires": [
+        "logging_setup"
+      ],
+      "files": [
+        "retry_backoff_helper.py",
+        "retry_backoff_helper.json",
+        "retry_backoff_helper_sample_input.txt",
+        "retry_backoff_helper_expected_output.txt"
+      ]
+    },
+    {
+      "name": "rate_limiter",
+      "summary": "Fixed-window rate limiter simulated deterministically with no sleeping.",
+      "category": "reliability",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "rate_limiter_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "MAX_REQUESTS",
+          "description": "Requests allowed per window."
+        },
+        {
+          "name": "WINDOW_SECONDS",
+          "description": "Window length in seconds."
+        },
+        {
+          "name": "SIMULATE_REQUESTS",
+          "description": "Requests simulated when no input is given."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "rate_limiter"
+      ],
+      "requires": [
+        "config_loader"
+      ],
+      "files": [
+        "rate_limiter.py",
+        "rate_limiter.json",
+        "rate_limiter_sample_input.txt",
+        "rate_limiter_expected_output.txt"
+      ]
+    },
+    {
+      "name": "task_queue",
+      "summary": "In-memory FIFO task queue that processes tasks in order.",
+      "category": "queue",
+      "inputs": [
+        {
+          "name": "sample_input_path",
+          "type": "path",
+          "default": "task_queue_sample_input.txt",
+          "description": "Input file passed as the first command-line argument."
+        }
+      ],
+      "tweak_points": [
+        {
+          "name": "MAX_QUEUE_SIZE",
+          "description": "Maximum queued tasks."
+        },
+        {
+          "name": "PROCESS_ORDER",
+          "description": "Processing order label."
+        }
+      ],
+      "safety_level": "read_only",
+      "approval_required": false,
+      "provides": [
+        "task_queue"
+      ],
+      "requires": [
+        "logging_setup",
+        "retry_backoff_helper"
+      ],
+      "files": [
+        "task_queue.py",
+        "task_queue.json",
+        "task_queue_sample_input.txt",
+        "task_queue_expected_output.txt"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+mode: simulate
+model: local-model
+simulated reply to: hello atlas

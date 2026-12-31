@@ -1,0 +1,21 @@
+{
+  "name": "Error classifier",
+  "summary": "Reads an error message and names the kind of error: syntax, import, type, assert, timeout, permission, or unknown.",
+  "category": "code",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "error.txt",
+      "description": "Text file containing an error message"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "ERROR_FILE",
+      "description": "File that holds the error message"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

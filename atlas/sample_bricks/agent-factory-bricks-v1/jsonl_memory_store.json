@@ -1,0 +1,35 @@
+{
+  "name": "jsonl_memory_store",
+  "summary": "Append-only JSON-lines memory store; in-memory in sample mode unless writing is enabled.",
+  "category": "memory",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "jsonl_memory_store_sample_input.txt",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "STORE_FILENAME",
+      "description": "JSONL file used when writing is enabled."
+    },
+    {
+      "name": "MAX_RECORDS",
+      "description": "Maximum records kept in memory."
+    },
+    {
+      "name": "WRITE_TO_DISK",
+      "description": "True writes records to STORE_FILENAME; requires approval."
+    }
+  ],
+  "safety_level": "writes_files",
+  "approval_required": true,
+  "provides": [
+    "jsonl_memory_store"
+  ],
+  "requires": [
+    "config_loader"
+  ]
+}

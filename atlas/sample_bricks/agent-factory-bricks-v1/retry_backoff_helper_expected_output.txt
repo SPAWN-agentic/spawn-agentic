@@ -1,0 +1,3 @@
+attempt 1: failed, retry in 1s
+attempt 2: failed, retry in 2s
+attempt 3: success

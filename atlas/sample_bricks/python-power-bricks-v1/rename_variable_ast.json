@@ -1,0 +1,27 @@
+{
+  "name": "rename_variable_ast",
+  "summary": "Rename a variable safely using ast (first line: # rename: old -> new).",
+  "category": "code",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "rename_variable_ast_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "INDENT",
+      "description": "Indent width for output code"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "rename_variable_ast"
+  ],
+  "requires": [],
+  "sample_input": "rename_variable_ast_sample_input.txt",
+  "expected_output": "rename_variable_ast_expected_output.txt"
+}

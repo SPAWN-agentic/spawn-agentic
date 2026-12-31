@@ -1,0 +1,3 @@
+tool: echo - repeat text
+tool: search - find text
+count: 2

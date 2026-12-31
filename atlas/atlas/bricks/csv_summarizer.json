@@ -1,0 +1,25 @@
+{
+  "name": "CSV summarizer",
+  "summary": "Reports counts, empty values, and number statistics for each CSV column without changing the file.",
+  "category": "data",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "data.csv",
+      "description": "CSV file to summarize"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "CSV_FILE",
+      "description": "CSV file to read"
+    },
+    {
+      "name": "ENCODING",
+      "description": "Text encoding of the CSV file"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": true
+}

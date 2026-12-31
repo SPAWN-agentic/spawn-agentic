@@ -1,0 +1,45 @@
+{
+  "name": "Local network file sender",
+  "summary": "Sends one file to a confirmed IP address on your local network and verifies it with SHA-256. Also includes a receiver for the other computer.",
+  "category": "devices",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "notes.txt",
+      "description": "File to send"
+    },
+    {
+      "name": "host",
+      "type": "ip",
+      "default": "",
+      "description": "Local IP address of the receiving computer"
+    },
+    {
+      "name": "port",
+      "type": "integer",
+      "default": 50505,
+      "description": "TCP port on the receiving computer"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "SEND_FILE",
+      "description": "File to send"
+    },
+    {
+      "name": "HOST",
+      "description": "Receiving computer's local IP address"
+    },
+    {
+      "name": "PORT",
+      "description": "Port to use"
+    },
+    {
+      "name": "RECEIVE_DIR",
+      "description": "Where the receiving computer saves the file"
+    }
+  ],
+  "safety_level": "network",
+  "approval_required": true
+}

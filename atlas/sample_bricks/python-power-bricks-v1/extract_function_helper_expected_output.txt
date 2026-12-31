@@ -1,0 +1,5 @@
+def extracted():
+    total = 1 + 2
+    print(total)
+
+extracted()

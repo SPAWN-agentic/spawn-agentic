@@ -1,0 +1,31 @@
+{
+  "name": "Text chunker",
+  "summary": "Splits a text file into fixed-size pieces and prints them. It can split in the middle of a word.",
+  "category": "text",
+  "inputs": [
+    {
+      "name": "file",
+      "type": "path",
+      "default": "notes.txt",
+      "description": "Text file to split"
+    },
+    {
+      "name": "size",
+      "type": "int",
+      "default": "800",
+      "description": "Characters per chunk"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TEXT_FILE",
+      "description": "Text file to split"
+    },
+    {
+      "name": "CHUNK_SIZE",
+      "description": "Characters per chunk"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false
+}

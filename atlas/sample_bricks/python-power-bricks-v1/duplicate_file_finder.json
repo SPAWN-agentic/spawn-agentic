@@ -1,0 +1,31 @@
+{
+  "name": "duplicate_file_finder",
+  "summary": "Find duplicate files by hash in a folder (report only).",
+  "category": "files",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "duplicate_file_finder_sample_input",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "RECURSIVE",
+      "description": "Search subfolders"
+    },
+    {
+      "name": "MIN_SIZE_BYTES",
+      "description": "Ignore files smaller than this"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "duplicate_file_finder"
+  ],
+  "requires": [],
+  "sample_input": "duplicate_file_finder_sample_input",
+  "expected_output": "duplicate_file_finder_expected_output.txt"
+}

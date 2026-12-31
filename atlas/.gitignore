@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+*.pyo
+*.lock
+.anchor_key
+atlas/memory/audit.jsonl
+atlas/memory/audit.jsonl.anchor
+atlas/memory/snippets.json
+atlas/library/index.sqlite
+atlas/library/repomap.sqlite
+atlas/workspace/builds/
+atlas/brain/models/*.gguf
+.DS_Store

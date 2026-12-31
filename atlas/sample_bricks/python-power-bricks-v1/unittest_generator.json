@@ -1,0 +1,31 @@
+{
+  "name": "unittest_generator",
+  "summary": "Generate a unittest test file skeleton for a function.",
+  "category": "code",
+  "inputs": [
+    {
+      "name": "input",
+      "type": "file_or_text",
+      "default": "unittest_generator_sample_input.txt",
+      "description": "Sample input file path passed as first argument"
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "TEST_CLASS_PREFIX",
+      "description": "Test class name prefix"
+    },
+    {
+      "name": "EXAMPLE_CASES",
+      "description": "Number of smoke-test methods to generate"
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "unittest_generator"
+  ],
+  "requires": [],
+  "sample_input": "unittest_generator_sample_input.txt",
+  "expected_output": "unittest_generator_expected_output.txt"
+}

@@ -1,0 +1,30 @@
+{
+  "name": "config_loader",
+  "summary": "Load a JSON config file and print its settings sorted by key.",
+  "category": "config",
+  "inputs": [
+    {
+      "name": "sample_input_path",
+      "type": "path",
+      "default": "config_loader_sample_input.json",
+      "description": "Input file passed as the first command-line argument."
+    }
+  ],
+  "tweak_points": [
+    {
+      "name": "DEFAULT_CONFIG_NAME",
+      "description": "Config filename used when none is given."
+    },
+    {
+      "name": "STRICT_MODE",
+      "description": "Raise on invalid config instead of using defaults."
+    }
+  ],
+  "safety_level": "read_only",
+  "approval_required": false,
+  "provides": [
+    "config_loader"
+  ],
+  "requires": [],
+  "original_id": "config_loader"
+}
