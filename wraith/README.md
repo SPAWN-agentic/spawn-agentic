@@ -16,7 +16,7 @@ the model from running anything that changes the computer.
 
 V3.1 adds five features on that spine:
 
-1. **Model switcher and drop-in `.gguf` setup.** Put a `.gguf` file in `<data dir>/ai/models/`
+1. **Model switcher and drop-in `.gguf` setup.** One-click setup from the repository root: Windows, double-click `tools/get-models.bat`; Mac/Linux, `./tools/get-models.sh --app wraith`. Put a `.gguf` file in `<data dir>/ai/models/`
    and run `wraith ai model scan`. The scan lists each new file with its SHA-256. After you check
    the file, `wraith ai model scan --trust` registers it. A changed hash is never refreshed silently.
    `wraith ai model list` shows profiles. `wraith ai model use <name>` switches the active

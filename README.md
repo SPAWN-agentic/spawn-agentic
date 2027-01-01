@@ -11,6 +11,8 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 ## Models
 
+One-click setup: Windows, double-click `tools/get-models.bat`; Mac/Linux, `./tools/get-models.sh`. Files: [Models v1](https://github.com/SPAWN-agentic/spawn-agentic/releases/tag/models-v1).
+
 Every SPAWN app here runs a small language model locally, no model ships in this repo, and you need at least a 0.5B model as the baseline.
 
 | App | Baseline (required) | Optional upgrade | Where it goes |
