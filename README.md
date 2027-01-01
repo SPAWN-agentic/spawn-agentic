@@ -35,7 +35,7 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 ## ATLAS
 
-[atlas/](atlas/) holds ATLAS v1.7.0, an offline-first local AI agent that runs on your own machine with no cloud dependency. It pairs a small local language model with a library of composable bricks and a brick factory that assembles and tests projects from a recipe. It needs only Python 3 and the standard library. Setup, usage, and tests are in [atlas/README.md](atlas/README.md).
+[atlas/](atlas/) holds ATLAS v1.8.1, an offline-first local AI agent that runs on your own machine with no cloud dependency. It pairs a small local language model with a library of composable bricks and a brick factory that assembles and tests projects from a recipe. It needs only Python 3 and the standard library. Setup, usage, and tests are in [atlas/README.md](atlas/README.md).
 
 ## Bots
 

@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import socket
+import sys
 import subprocess
 import threading
 import time
@@ -158,8 +159,31 @@ def find_llama_binary(
     return None
 
 
+RECOMMENDED_QUANT = "q4_0"
+RECOMMENDED_GGUF_FILES = {
+    "main_1_5b": "Qwen2.5-1.5B-Instruct-Q4_0.gguf",
+    "sub_0_5b": "Qwen2.5-Coder-0.5B-Instruct-Q4_0.gguf",
+}
+
+
+def is_q4_0_gguf(name: str) -> bool:
+    """True for Q4_0 GGUF filenames (q4_0 but not q4_k/q4_1), case-insensitive."""
+    low = Path(str(name)).name.lower()
+    return re.search(r"(?<![a-z0-9])q4_0(?![a-z0-9])", low) is not None
+
+
+def prefer_q4_0(paths: list[Path]) -> list[Path]:
+    """Stable sort putting Q4_0 files first; other quants keep their relative order."""
+    return sorted(paths, key=lambda p: 0 if is_q4_0_gguf(p.name) else 1)
+
+
 def discover_gguf_models(layout: AtlasLayout) -> dict[str, Optional[str]]:
-    """Auto-discover main 1.5B and sub 0.5B GGUFs in atlas/brain/models/ then ~/.wraith/ai/models/."""
+    """Auto-discover main 1.5B and sub 0.5B GGUFs in atlas/brain/models/ then ~/.wraith/ai/models/.
+
+    Both Q4_0 and Q4_K_M, and both Coder and non-Coder 0.5B names, are accepted.
+    Q4_0 wins (fastest on CPUs without AVX, such as the Pentium Silver N5030), then
+    Q4_K_M; within a format, Coder wins for the small model. Any .gguf still loads.
+    """
     wraith_models_dir, _ = _wraith_ai_dirs()
     search_dirs = [layout.brain_models_dir, wraith_models_dir]
     discovered: dict[str, Optional[str]] = {"main_1_5b": None, "sub_0_5b": None}
@@ -174,18 +198,43 @@ def discover_gguf_models(layout: AtlasLayout) -> dict[str, Optional[str]]:
             )
         except OSError:
             continue
-        for p in ggufs:
+        for p in sorted(ggufs, key=lambda item: _quant_rank(item.name)):
             low = p.name.lower()
             if discovered["main_1_5b"] is None and ("qwen2.5-1.5b" in low or "qwen2.5-coder-1.5b" in low):
                 discovered["main_1_5b"] = str(p)
+        for p in sorted(ggufs, key=lambda item: (
+            _quant_rank(item.name), 0 if "qwen2.5-coder-0.5b" in item.name.lower() else 1
+        )):
+            low = p.name.lower()
             if discovered["sub_0_5b"] is None and ("qwen2.5-0.5b" in low or "qwen2.5-coder-0.5b" in low):
                 discovered["sub_0_5b"] = str(p)
 
     return discovered
 
 
+def _quant_rank(name: str) -> int:
+    if is_q4_0_gguf(name):
+        return 0
+    low = Path(str(name)).name.lower()
+    if re.search(r"(?<![a-z0-9])q4_k_m(?![a-z0-9])", low):
+        return 1
+    return 2
+
+
+DEFAULT_LLAMA_PORT = 8080
+
+
 def _pick_free_loopback_port() -> int:
-    """Bind an ephemeral TCP port strictly on 127.0.0.1 and return its port number."""
+    """Prefer documented 127.0.0.1:8080; use another loopback port only if 8080 is busy."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        if os.name != "nt":
+            # Allow reuse of a port left in TIME_WAIT by the previous model.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", DEFAULT_LLAMA_PORT))
+            return DEFAULT_LLAMA_PORT
+        except OSError:
+            pass
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
@@ -259,6 +308,7 @@ class MockBackend:
         sub_fn: Optional[Callable[[str, int], str]] = None,
         review_fn: Optional[Callable[[str, str], tuple[bool, str]]] = None,
         chat_fn: Optional[Callable[[str, str], str]] = None,
+        keep_warm: bool = False,
     ) -> None:
         self.layout = layout
         self._lock = threading.RLock()
@@ -278,6 +328,8 @@ class MockBackend:
         self.main_model_id: str = "qwen2.5-1.5b-instruct"
         self.selected_model_path: str = ""
         self.subagent_model_path: str = ""
+        self._keep_warm: bool = bool(keep_warm)
+        self.on_token: Optional[Callable[[str], None]] = None
 
     @property
     def active_model(self) -> Optional[str]:
@@ -286,10 +338,30 @@ class MockBackend:
 
     @property
     def keep_warm(self) -> bool:
-        return False
+        with self._lock:
+            return self._keep_warm
+
+    def set_keep_warm(self, enabled: bool) -> None:
+        with self._lock:
+            self._keep_warm = bool(enabled)
+
+    def model_is_alive(self, model_id: str) -> bool:
+        with self._lock:
+            return self._active_model == model_id
+
+    def warm_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "active_model": self._active_model,
+                "keep_warm": self._keep_warm,
+                "peak_concurrent": self.peak_concurrent,
+                "ram_safe": self.peak_concurrent <= 1,
+            }
 
     def load(self, model_id: str) -> None:
         with self._lock:
+            if self._active_model == model_id:
+                return
             if self._active_model is not None and self._active_model != model_id:
                 raise RuntimeError(
                     f"RAM_BUDGET_VIOLATION: Attempted to load {model_id} while {self._active_model} is still loaded."
@@ -391,17 +463,26 @@ class MockBackend:
             self.prompts_seen.append((role, flat))
 
             if self._chat_fn is not None:
-                return self._chat_fn(flat, role)
+                reply = self._chat_fn(flat, role)
+            else:
+                last_user = ""
+                for msg in reversed(messages):
+                    if msg.get("role") == "user":
+                        last_user = str(msg.get("content", "")).strip()
+                        break
+                first_line = last_user.splitlines()[0].strip() if last_user else ""
+                if role == "main_chat":
+                    reply = f"ATLAS local mock ready. Heard: {first_line[:120]}"
+                else:
+                    reply = f"[ATLAS offline mock:{model_id}] {first_line[:160]}"
 
-            last_user = ""
-            for msg in reversed(messages):
-                if msg.get("role") == "user":
-                    last_user = str(msg.get("content", "")).strip()
-                    break
-            first_line = last_user.splitlines()[0].strip() if last_user else ""
-            if role == "main_chat":
-                return f"ATLAS local mock ready. Heard: {first_line[:120]}"
-            return f"[ATLAS offline mock:{model_id}] {first_line[:160]}"
+            cb = self.on_token
+            if cb is not None and reply:
+                parts = reply.split(" ")
+                for idx, part in enumerate(parts):
+                    piece = part if idx == 0 else " " + part
+                    cb(piece)
+            return reply
 
 
 class LlamaCppBackend:
@@ -433,12 +514,21 @@ class LlamaCppBackend:
         self.server_startup_timeout_s = server_startup_timeout_s
         self.ctx_size = int(ctx_size)
         self.threads = max(1, int(threads))
+        if int(threads) == 4:
+            # Default thread count is configurable via ui_settings.json "llama_threads" (default 4).
+            try:
+                from .paths import load_ui_settings
+
+                self.threads = int(load_ui_settings(layout).llama_threads)
+            except Exception:
+                pass
         self._lock = threading.RLock()
         self._active_model: Optional[str] = None
         self._active_proc: Optional[subprocess.Popen[str]] = None
         self._server_port: Optional[int] = None
         self._server_url: Optional[str] = None
         self._server_mode: bool = False
+        self._keep_warm_enabled: bool = True
         self._loaded_set: set[str] = set()
         self.peak_concurrent: int = 0
         self.events: list[tuple[str, str]] = []
@@ -447,6 +537,7 @@ class LlamaCppBackend:
         self._sub_gguf_override: Optional[Path] = None
         self.main_model_id: str = "qwen2.5-1.5b-instruct"
         self.sub_model_id: str = "qwen2.5-coder-0.5b"
+        self._shared_baseline: bool = False
         self.selected_model_path: str = ""
         self.subagent_model_path: str = ""
 
@@ -477,14 +568,37 @@ class LlamaCppBackend:
     @property
     def keep_warm(self) -> bool:
         with self._lock:
-            return self._server_mode and self._server_url is not None
+            return self._keep_warm_enabled and self._server_mode and self._server_url is not None
+
+    def set_keep_warm(self, enabled: bool) -> None:
+        with self._lock:
+            self._keep_warm_enabled = bool(enabled)
+
+    def warm_status(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "active_model": self._active_model,
+                "keep_warm": self._keep_warm_enabled and self._server_mode and self._server_url is not None,
+                "server_mode": self._server_mode,
+                "peak_concurrent": self.peak_concurrent,
+                "ram_safe": self.peak_concurrent <= 1,
+            }
 
     @property
     def server_url(self) -> Optional[str]:
         with self._lock:
             return self._server_url
 
+    def _role_model_id(self, model_id: str) -> str:
+        if self._shared_baseline and model_id in (
+            self.main_model_id, self.sub_model_id,
+            "qwen2.5-1.5b-instruct", "qwen2.5-coder-0.5b", "qwen2.5-0.5b-instruct",
+        ):
+            return self.main_model_id
+        return model_id
+
     def _model_gguf_path(self, model_id: str) -> Path:
+        model_id = self._role_model_id(model_id)
         override = self._main_gguf_override
         if override is not None and model_id == self.main_model_id:
             return override
@@ -494,16 +608,28 @@ class LlamaCppBackend:
         ):
             return sub_override
         slots = self._manifest.get("slots", {})
+        manifest_hit: Optional[Path] = None
         for cand in slots.get("main_1_5b", {}).get("candidates", []):
             if cand.get("id") == model_id:
                 local = self.layout.brain_models_dir / str(cand["filename"])
                 if local.is_file():
-                    return local
+                    manifest_hit = local
+                    break
         sub = slots.get("sub_0_5b", {}).get("model", {})
-        if sub.get("id") == model_id:
+        if manifest_hit is None and sub.get("id") == model_id:
             local = self.layout.brain_models_dir / str(sub["filename"])
             if local.is_file():
-                return local
+                manifest_hit = local
+        if manifest_hit is not None and is_q4_0_gguf(manifest_hit.name):
+            return manifest_hit
+        # A non-Q4_0 manifest file yields to a Q4_0 build of the same model when one is present.
+        discovered = discover_gguf_models(self.layout)
+        slot = "sub_0_5b" if "0.5b" in model_id.lower() or "sub" in model_id.lower() else "main_1_5b"
+        pick = discovered.get(slot)
+        if pick and is_q4_0_gguf(Path(pick).name):
+            return Path(pick)
+        if manifest_hit is not None:
+            return manifest_hit
 
         # Auto-discovery fallback (brain/models/ -> ~/.wraith/ai/models/)
         discovered = discover_gguf_models(self.layout)
@@ -599,6 +725,16 @@ class LlamaCppBackend:
             str(self.ctx_size),
             "--threads",
             str(self.threads),
+            # Memory flags: mmap stays the default (no --mlock / --no-mmap),
+            # one slot, small batches, and a 96 MiB cap on the prompt cache.
+            "-np",
+            "1",
+            "-b",
+            "128",
+            "-ub",
+            "64",
+            "--cache-ram",
+            "96",
         ]
         proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
         try:
@@ -634,6 +770,10 @@ class LlamaCppBackend:
                 "max_tokens": int(max_tokens),
                 "temperature": float(temperature),
                 "stream": True,
+                "cache_prompt": True,
+                "id_slot": 0,
+                "repeat_penalty": 1.1,
+                "repeat_last_n": 64,
             }
         ).encode("utf-8")
         req = urllib.request.Request(
@@ -861,6 +1001,7 @@ class LlamaCppBackend:
                 sockets.clear()
 
     def load(self, model_id: str) -> None:
+        model_id = self._role_model_id(model_id)
         with self._lock:
             # Keep warm if the same model is already active (and its server is still alive)
             if self._active_model == model_id:
@@ -897,6 +1038,7 @@ class LlamaCppBackend:
 
     def model_is_alive(self, model_id: str) -> bool:
         """Whether a retained model can be reused without loading it again."""
+        model_id = self._role_model_id(model_id)
         with self._lock:
             if self._active_model != model_id:
                 return False
@@ -911,6 +1053,8 @@ class LlamaCppBackend:
             self.selected_model_path = str(gguf) if gguf is not None else ""
             if gguf is not None:
                 self.backend_mode = f"LIVE · {short_model_label(str(gguf))}"
+                if self._shared_baseline and "0.5b" in Path(gguf).name.lower():
+                    self.backend_mode = "LIVE · 0.5B"
 
     def set_sub_model_path(self, gguf: Optional[Path]) -> None:
         """Point the subagent at a specific local .gguf (None restores 0.5B auto-discovery).
@@ -1003,6 +1147,7 @@ class LlamaCppBackend:
         max_tokens: int = 512,
         temperature: float = 0.4,
     ) -> str:
+        model_id = self._role_model_id(model_id)
         with self._lock:
             if self._active_model != model_id:
                 raise RuntimeError(f"MODEL_NOT_LOADED: {model_id}")
@@ -1013,17 +1158,22 @@ class LlamaCppBackend:
                     self.unload()
                     self.load(model_id)
                 assert self._server_url is not None
+                extra: dict[str, Any] = {}
+                if role == "explain_line":
+                    extra["on_token"] = lambda _token: None
                 return self._post_chat_completions(
                     self._server_url,
                     messages,
                     max_tokens=max_tokens,
                     temperature=temperature,
+                    **extra,
                 )
 
             prompt = _flatten_messages_for_cli(messages)
             return self._run_llama_cli(model_id, prompt, max_tokens=max_tokens)
 
     def generate(self, model_id: str, prompt: str, *, role: str) -> str:
+        model_id = self._role_model_id(model_id)
         with self._lock:
             if self._active_model != model_id:
                 raise RuntimeError(f"MODEL_NOT_LOADED: {model_id}")
@@ -1042,7 +1192,7 @@ class LlamaCppBackend:
 
 
 def select_backend(layout: AtlasLayout, *, force_mock: bool = False) -> ModelBackend:
-    """Auto-select real LlamaCppBackend when binary + 1.5B GGUF are discovered, else MockBackend."""
+    """Auto-select live 1.5B, else live 0.5B baseline; use MockBackend only if no live model is available."""
     if not force_mock:
         llama_bin = find_llama_binary(layout, preferred=("llama-server", "llama-cli"))
         ggufs = discover_gguf_models(layout)
@@ -1051,6 +1201,19 @@ def select_backend(layout: AtlasLayout, *, force_mock: bool = False) -> ModelBac
             apply_saved_model_selection(live, layout)
             return live
         saved = _saved_selection_if_valid(layout)
+        baseline = ggufs.get("sub_0_5b")
+        if llama_bin is not None and baseline:
+            live = LlamaCppBackend(layout)
+            chosen = saved if saved is not None else Path(baseline)
+            low = chosen.name.lower()
+            model_id = "qwen2.5-coder-0.5b" if "qwen2.5-coder-0.5b" in low else "qwen2.5-0.5b-instruct"
+            live._shared_baseline = True
+            live.main_model_id = model_id
+            live.sub_model_id = model_id
+            live.set_main_model_path(chosen)
+            if saved is None:
+                live.selected_model_path = ""
+            return live
         if llama_bin is not None and saved is not None:
             live = LlamaCppBackend(layout)
             apply_saved_model_selection(live, layout)
@@ -1113,7 +1276,11 @@ class SequentialOrchestrator:
         sandbox: Optional[SandboxRunner] = None,
         fix_memory: Optional[FixMemoryStore] = None,
     ) -> None:
-        if main_model == sub_model:
+        self._shared_baseline = isinstance(backend, LlamaCppBackend) and backend._shared_baseline
+        if self._shared_baseline and isinstance(backend, LlamaCppBackend):
+            main_model = backend._role_model_id(main_model)
+            sub_model = backend._role_model_id(sub_model)
+        if main_model == sub_model and not self._shared_baseline:
             raise ValueError("checker != builder violated: main_model and sub_model must differ.")
         self.backend = backend
         self.audit = audit
@@ -1174,14 +1341,16 @@ class SequentialOrchestrator:
                     self.audit.append("brain_load", "orchestrator", {"model": self.main_model, "phase": "plan"})
 
                 for attempt_no in range(1, self.max_attempts + 1):
+                    shared = self._shared_baseline
+                    reuse_shared = shared and self.backend.active_model == self.sub_model
                     # Step 2: Explicitly unload 1.5B and verify exit before loading 0.5B
-                    if self.backend.active_model is not None:
+                    if self.backend.active_model is not None and not reuse_shared:
                         prev = self.backend.active_model
                         self.backend.unload()
                         trace.append(f"UNLOAD:{prev}")
                         self.audit.append("brain_unload", "orchestrator", {"model": prev, "attempt": attempt_no})
 
-                    if not self.backend.verify_unloaded():
+                    if not reuse_shared and not self.backend.verify_unloaded():
                         return OrchestrationResult(
                             success=False,
                             code="",
@@ -1189,11 +1358,16 @@ class SequentialOrchestrator:
                             lifecycle_trace=trace,
                             error="UNLOAD_VERIFICATION_FAILED",
                         )
-                    trace.append("VERIFY_EXIT:MAIN")
+                    if not reuse_shared:
+                        trace.append("VERIFY_EXIT:MAIN")
 
                     # Step 3: Load 0.5B boilerplate coding sub-agent and guarantee unload in finally
-                    self.backend.load(self.sub_model)
-                    trace.append(f"LOAD:{self.sub_model}")
+                    if reuse_shared:
+                        self.backend.load(self.sub_model)
+                        trace.append(f"REUSE:{self.sub_model}")
+                    else:
+                        self.backend.load(self.sub_model)
+                        trace.append(f"LOAD:{self.sub_model}")
                     self._assert_single_model_in_ram(self.sub_model)
                     self.audit.append("brain_load", "orchestrator", {"model": self.sub_model, "attempt": attempt_no})
 
@@ -1204,11 +1378,12 @@ class SequentialOrchestrator:
                         generated_code = self.backend.generate(self.sub_model, sub_prompt, role="sub_boilerplate")
                         trace.append(f"GENERATE:{self.sub_model}")
                     finally:
-                        self.backend.unload()
-                        trace.append(f"UNLOAD:{self.sub_model}")
-                        self.audit.append("brain_unload", "orchestrator", {"model": self.sub_model, "attempt": attempt_no})
+                        if not shared:
+                            self.backend.unload()
+                            trace.append(f"UNLOAD:{self.sub_model}")
+                            self.audit.append("brain_unload", "orchestrator", {"model": self.sub_model, "attempt": attempt_no})
 
-                    if not self.backend.verify_unloaded():
+                    if not shared and not self.backend.verify_unloaded():
                         return OrchestrationResult(
                             success=False,
                             code="",
@@ -1321,8 +1496,9 @@ class SequentialOrchestrator:
                             last_failed_traceback = ""
 
                     # Step 6: Reload 1.5B main model for final checker != builder review
+                    reuse_review = shared and self.backend.active_model == self.main_model
                     self.backend.load(self.main_model)
-                    trace.append(f"LOAD:{self.main_model}")
+                    trace.append(f"{'REUSE' if reuse_review else 'LOAD'}:{self.main_model}")
                     self._assert_single_model_in_ram(self.main_model)
                     self.audit.append("brain_load", "orchestrator", {"model": self.main_model, "phase": "review", "attempt": attempt_no})
 
@@ -1371,7 +1547,10 @@ class SequentialOrchestrator:
             finally:
                 # H2: Guarantee clean unload on any unhandled exception or exit
                 if self.backend.active_model is not None:
-                    self.backend.unload()
+                    if self._shared_baseline and sys.exc_info()[0] is None:
+                        pass  # Leave the single shared baseline warm for the next turn.
+                    else:
+                        self.backend.unload()
 
 
 _PARAM_SIZE_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*[bB](?![A-Za-z0-9])")

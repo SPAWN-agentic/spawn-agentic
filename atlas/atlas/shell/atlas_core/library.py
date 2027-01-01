@@ -125,6 +125,28 @@ def _sanitize_fts_query(query: str) -> str:
     return " OR ".join(f'"{t}"' for t in use)
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch == "_" or ch.isalnum()
+
+
+def _bounded_phrase_in(phrase: str, text: str) -> bool:
+    """Same match as the old per-headword word-boundary regex, without compiling a regex."""
+    if not phrase:
+        return False
+    start = 0
+    n = len(phrase)
+    while True:
+        i = text.find(phrase, start)
+        if i < 0:
+            return False
+        left_ok = i == 0 or not _is_word_char(text[i - 1])
+        j = i + n
+        right_ok = j == len(text) or not _is_word_char(text[j])
+        if left_ok and right_ok:
+            return True
+        start = i + 1
+
+
 def _normalize_phrase(text: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_\s-]+", " ", text.lower())
     return re.sub(r"\s+", " ", cleaned).strip()
@@ -401,7 +423,7 @@ class LibraryStore:
                         continue
                     if hw == norm_query:
                         matched_hw.append(row)
-                    elif re.search(rf"(?<!\w){re.escape(hw)}(?!\w)", norm_query):
+                    elif _bounded_phrase_in(hw, norm_query):
                         # A stop-word headword ("right", "now", "i") inside a longer query is only a
                         # dictionary hit when the user explicitly asked for a definition/meaning.
                         if all(is_stopword(w) for w in hw.split()) and not lookup_intent:

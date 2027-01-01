@@ -294,7 +294,7 @@ class TestAgentStage1(Stage1TestBase):
                 self.assertEqual(result.reply, identity_faq_reply(q))
                 self.assertTrue(result.reply)
         self.assertEqual(agent.run("what are you").reply, ATLAS_IDENTITY)
-        self.assertIn("1.7.0", agent.run("what version").reply)
+        self.assertIn("1.8.1", agent.run("what version").reply)
         self.assertEqual(backend.events, [])
         self.assertEqual(backend.messages_seen, [])
         self.assertTrue(is_casual_prompt("Who are you?"))

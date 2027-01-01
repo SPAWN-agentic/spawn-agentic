@@ -263,6 +263,36 @@ def _cmd_pack_verify(pack_path: str) -> int:
     return 0 if res.ok else 1
 
 
+def _cmd_find(layout: AtlasLayout, query: str, scope: str, limit: int) -> int:
+    from .local_search import LocalSearch
+
+    layout.ensure_dirs()
+    ls = LocalSearch(layout)
+    if scope == "code":
+        hits = ls.search_code(query, limit=limit)
+    elif scope == "library":
+        hits = ls.search(query, limit=limit, include_code=False)
+    else:
+        hits = ls.search(query, limit=limit, include_code=True)
+    print(json.dumps({"query": query, "scope": scope, "hits": hits}, indent=2))
+    return 0
+
+
+def _cmd_build(layout: AtlasLayout, description: str, name: Optional[str], force_mock: bool) -> int:
+    from .factory import ProjectBuilder
+
+    layout.ensure_dirs()
+    backend = None
+    if not force_mock:
+        selected = select_backend(layout, force_mock=False)
+        if getattr(selected, "is_live", False):
+            backend = selected
+    builder = ProjectBuilder(layout)
+    result = builder.build_from_description(description, name=name, backend=backend)
+    print(json.dumps(result, indent=2, default=str))
+    return 0 if result.get("ok") else 1
+
+
 def _cmd_pack_install(layout: AtlasLayout, pack_path: str) -> int:
     layout.ensure_dirs()
     res = install_pack(pack_path, LibraryStore(layout))
@@ -330,6 +360,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_pi = pack_sub.add_parser("install", help="Verify and install an .apack bundle into library/")
     p_pi.add_argument("pack_path", type=str, help="Path to .apack bundle")
 
+    p_find = sub.add_parser("find", help="Search across library, Knowledge Packs, workspace projects, and bricks")
+    p_find.add_argument("query", type=str)
+    p_find.add_argument("--scope", choices=("all", "code", "library"), default="all")
+    p_find.add_argument("--limit", type=int, default=10)
+
+    p_build = sub.add_parser("build", help="Build a tested project from a plain-English description")
+    p_build.add_argument("description", type=str, help="Plain-English description of the tool to build")
+    p_build.add_argument("--name", type=str, default=None, help="Optional project folder name")
+    p_build.add_argument("--mock", action="store_true", help="Skip live model and use deterministic keyword matching")
+
     p_ui = sub.add_parser("ui", help="Launch draggable 8-bit robot companion + chat window")
     p_ui.add_argument("--mock", action="store_true", help="Force deterministic MockBackend instead of live GGUF")
     return parser
@@ -340,7 +380,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     layout = AtlasLayout.resolve(args.root)
 
-    if args.command in (None, "status"):
+    if args.command == "status":
         return _cmd_status(layout)
     if args.command == "cli":
         return _cmd_cli_chat(layout, args.ask, force_mock=bool(args.mock))
@@ -375,6 +415,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _cmd_pack_install(layout, args.pack_path)
         parser.parse_args(["pack", "--help"])
         return 2
-    if args.command == "ui":
-        return launch_desktop_ui(layout, force_mock=bool(args.mock))
+    if args.command == "find":
+        return _cmd_find(layout, args.query, args.scope, args.limit)
+    if args.command == "build":
+        return _cmd_build(layout, args.description, args.name, bool(args.mock))
+    if args.command in (None, "ui"):
+        return launch_desktop_ui(layout, force_mock=bool(getattr(args, "mock", False)))
     return 2

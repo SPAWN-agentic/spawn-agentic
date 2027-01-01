@@ -440,8 +440,87 @@ def _fill(template: str, match: re.Match[str]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_LANG_WHY_AND_TRAPS: dict[str, tuple[str, str]] = {
+    "include": (
+        "Including a header gives the compiler the exact function signatures and types before you call them.",
+        "Common trap: forgetting the matching header causes implicit-declaration or undeclared-identifier errors.",
+    ),
+    "function": (
+        "Breaking logic into named functions keeps each task small, testable, and reusable.",
+        "Common trap: in C/C++, returning a pointer to a local variable leaves a dangling pointer after the function exits.",
+    ),
+    "if": (
+        "A conditional branch lets the program react differently depending on live values.",
+        "Common trap: writing '=' (assignment) instead of '==' (comparison) inside an if-condition silently assigns instead of comparing.",
+    ),
+    "loop": (
+        "A loop automates repetitive work cleanly without duplicating code.",
+        "Common trap: off-by-one bounds (<= instead of <) read past the end of an array.",
+    ),
+    "for": (
+        "A for-loop keeps start, stop, and step together on one line so iteration is easy to verify.",
+        "Common trap: off-by-one bounds or forgetting to increment can skip the last element or loop forever.",
+    ),
+    "while": (
+        "A while-loop repeats until a condition turns false.",
+        "Common trap: forgetting to update the loop condition causes an infinite loop.",
+    ),
+    "return": (
+        "Returning hands a value back to the caller and exits the current function immediately.",
+        "Common trap: in C/C++, omitting a return value in a non-void function causes undefined behavior.",
+    ),
+    "try": (
+        "Error handling isolates failures so one bad input does not crash the whole program.",
+        "Common trap: swallowing errors without logging hides the real root cause.",
+    ),
+    "import": (
+        "Importing pulls in existing tested modules instead of rewriting them.",
+        "Common trap: circular imports or mismatched module paths fail at load time.",
+    ),
+    "class": (
+        "A class or struct groups related data and behavior together.",
+        "Common trap: leaving fields uninitialized in C/C++ reads garbage memory.",
+    ),
+    "print": (
+        "Printing surfaces runtime state directly so you can verify what the code actually produced.",
+        "Common trap: in C printf, mismatched format specifiers (like %d for a string) cause crashes or garbled output.",
+    ),
+}
+
+
+def language_why_and_traps(lang: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministic 'why this way + common traps' insights keyed strictly to matched line keywords."""
+    insights: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in entries:
+        kw = str(entry.get("keyword") or "").lower()
+        if not kw or kw in seen:
+            continue
+        pair = _LANG_WHY_AND_TRAPS.get(kw)
+        if pair is None:
+            continue
+        seen.add(kw)
+        insights.append({
+            "language": lang,
+            "keyword": kw,
+            "line": int(entry.get("line", 1)),
+            "why": pair[0],
+            "trap": pair[1],
+        })
+    return insights
+
 def explain_language(code: str, lang: str, *, model_notes: Optional[dict[int, str]] = None,
-                     reference: Optional[Any] = None) -> dict[str, Any]:
+                     reference: Optional[Any] = None, unknown_lines: Optional[set[int]] = None) -> dict[str, Any]:
+    if lang == "python" and unknown_lines is not None:
+        lines = code.split("\n")
+        entries = []
+        for number in sorted(unknown_lines):
+            entry: dict[str, Any] = {"line": number, "code": lines[number - 1], "explanation": UNSURE,
+                                     "known": False, "keyword": ""}
+            if model_notes and number in model_notes and str(model_notes[number]).strip():
+                entry["model_explanation"] = "Model explanation (not verified): " + str(model_notes[number]).strip()
+            entries.append(entry)
+        return {"language": lang, "entries": entries, "diagnostics": [], "insights": []}
     lines = code.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -498,7 +577,8 @@ def explain_language(code: str, lang: str, *, model_notes: Optional[dict[int, st
             if ref:
                 entry["reference"] = ref
         entries.append(entry)
-    return {"language": lang, "entries": entries, "diagnostics": []}
+    insights = language_why_and_traps(lang, entries)
+    return {"language": lang, "entries": entries, "diagnostics": [], "insights": insights}
 
 
 def explain_steps_for_language(code: str, result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -684,19 +764,73 @@ _CACHE: dict[str, dict[str, str]] = {}
 _CACHE_READY = False
 
 
-def detect_toolchains(refresh: bool = False) -> dict[str, str]:
-    """Find installed compilers/interpreters. Cached for this process. Never installs anything."""
+def portable_toolchain_dirs(atlas_root: Optional[Path] = None) -> list[Path]:
+    """Return candidate bin directories for a portable MinGW-w64 / C toolchain staged beside or inside ATLAS."""
+    root = Path(atlas_root) if atlas_root is not None else Path(__file__).resolve().parents[2]
+    candidates: list[Path] = []
+    env_dir = os.environ.get("ATLAS_TOOLCHAIN_DIR", "").strip()
+    if env_dir:
+        base = Path(env_dir)
+        candidates.extend([base / "bin", base / "mingw64" / "bin", base / "w64devkit" / "bin", base])
+    for base in (root, root.parent):
+        candidates.extend([
+            base / "toolchains" / "mingw64" / "bin",
+            base / "toolchains" / "w64devkit" / "bin",
+            base / "mingw64" / "bin",
+            base / "w64devkit" / "bin",
+        ])
+    seen: set[Path] = set()
+    existing: list[Path] = []
+    for d in candidates:
+        try:
+            resolved = d.resolve()
+            if resolved.is_dir() and resolved not in seen:
+                seen.add(resolved)
+                existing.append(resolved)
+        except OSError:
+            continue
+    return existing
+
+
+def _toolchain_env(tool_path: str, base_env: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Prepend the compiler's bin directory to PATH so portable MinGW DLLs resolve without system PATH edits."""
+    env = dict(os.environ if base_env is None else base_env)
+    bin_dir = str(Path(tool_path).resolve().parent)
+    cur_path = env.get("PATH", "")
+    parts = cur_path.split(os.pathsep) if cur_path else []
+    if bin_dir not in parts:
+        env["PATH"] = bin_dir + (os.pathsep + cur_path if cur_path else "")
+    return env
+
+
+def detect_toolchains(refresh: bool = False, *, atlas_root: Optional[Path] = None) -> dict[str, str]:
+    """Find installed or portable compilers/interpreters. Cached for this process. Never installs anything."""
     global _CACHE_READY
-    if _CACHE_READY and not refresh:
+    if _CACHE_READY and not refresh and atlas_root is None:
         return dict(_CACHE)
     found: dict[str, str] = {}
+    portable_bins = portable_toolchain_dirs(atlas_root=atlas_root)
+    exts = (".exe", "") if os.name == "nt" else ("", ".exe")
     for key, names in TOOLCHAINS.items():
         path = ""
-        for name in names:
-            hit = shutil.which(name)
-            if hit:
-                path = hit
-                break
+        if key in ("gcc", "g++"):
+            for bdir in portable_bins:
+                for name in names:
+                    for ext in exts:
+                        cand = bdir / (name + ext)
+                        if cand.is_file():
+                            path = str(cand)
+                            break
+                    if path:
+                        break
+                if path:
+                    break
+        if not path:
+            for name in names:
+                hit = shutil.which(name)
+                if hit:
+                    path = hit
+                    break
         if not path and os.name == "nt":
             for candidate in WINDOWS_EXTRA.get(key, ()):
                 if Path(candidate).is_file():
@@ -704,9 +838,10 @@ def detect_toolchains(refresh: bool = False) -> dict[str, str]:
                     break
         if path:
             found[key] = path
-    _CACHE.clear()
-    _CACHE.update(found)
-    _CACHE_READY = True
+    if atlas_root is None:
+        _CACHE.clear()
+        _CACHE.update(found)
+        _CACHE_READY = True
     return dict(found)
 
 
@@ -981,7 +1116,8 @@ def check_language(code: str, lang: str, filename: str, workspace: Path,
             tool, argv = "luac -p", [luac, "-p", str(path)]
 
     if tool:
-        res = _run(argv, workspace, BUILD_TIMEOUT_S)
+        check_env = _toolchain_env(argv[0]) if lang in ("c", "cpp") and argv else None
+        res = _run(argv, workspace, BUILD_TIMEOUT_S, env=check_env)
         text = (res["stderr"] + "\n" + res["stdout"]).strip()
         ok = res["returncode"] == 0 and not res["timed_out"]
         if lang == "go" and res["stderr"].strip():
@@ -1073,6 +1209,7 @@ class LanguageRunner:
             out = build / f"{stem}{exe}"
             compile_cmd = [found[tool], str(src), "-o", str(out)]
             run_cmd = [str(out)]
+            env = _toolchain_env(found[tool])
         elif lang == "rust":
             out = build / f"{stem}{exe}"
             compile_cmd = [found["rustc"], str(src), "-o", str(out)]
@@ -1101,7 +1238,7 @@ class LanguageRunner:
             return {"ok": False, "approval_required": False, "stdout": "", "stderr": f"ATLAS cannot run {language_name(lang)}."}
         build_res = None
         if compile_cmd:
-            build_res = _run(compile_cmd, ws, BUILD_TIMEOUT_S)
+            build_res = _run(compile_cmd, ws, BUILD_TIMEOUT_S, env=env)
             if build_res["returncode"] != 0 or build_res["timed_out"]:
                 return self._finish(build_res, build_res, build_failed=True)
         res = _run(run_cmd, ws, RUN_TIMEOUT_S, env, stdin_text)

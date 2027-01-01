@@ -109,6 +109,31 @@ TOOLS_CHAT_MODES = ("off", "on")
 DEFAULT_TOOLS_CHAT_MODE = "off"
 
 
+# unload the main brain after this many idle seconds (range 60-600, default 150).
+DEFAULT_IDLE_UNLOAD_SECONDS = 150
+MIN_IDLE_UNLOAD_SECONDS = 60
+MAX_IDLE_UNLOAD_SECONDS = 600
+DEFAULT_LLAMA_THREADS = 4
+
+
+def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, n))
+
+
+def normalize_idle_unload_seconds(value: Any) -> int:
+    return _clamp_int(value, DEFAULT_IDLE_UNLOAD_SECONDS, MIN_IDLE_UNLOAD_SECONDS, MAX_IDLE_UNLOAD_SECONDS)
+
+
+def normalize_llama_threads(value: Any) -> int:
+    return _clamp_int(value, DEFAULT_LLAMA_THREADS, 1, 16)
+
+
 def normalize_tools_chat_mode(value: Any) -> str:
     """Map current and earlier saved chat settings to off or on."""
     if isinstance(value, str) and value.strip().lower() in ("on", "slim", "side"):
@@ -180,6 +205,8 @@ class UISettings:
     subagent_persistent: bool = False
     chat_history_visible: bool = True
     tools_chat_mode: str = DEFAULT_TOOLS_CHAT_MODE
+    idle_unload_seconds: int = DEFAULT_IDLE_UNLOAD_SECONDS
+    llama_threads: int = DEFAULT_LLAMA_THREADS
 
     def normalized(self) -> "UISettings":
         sprite = (
@@ -208,6 +235,8 @@ class UISettings:
             subagent_persistent=self.subagent_persistent is True,
             chat_history_visible=coerce_bool(self.chat_history_visible, True),
             tools_chat_mode=normalize_tools_chat_mode(self.tools_chat_mode),
+            idle_unload_seconds=normalize_idle_unload_seconds(self.idle_unload_seconds),
+            llama_threads=normalize_llama_threads(self.llama_threads),
         )
 
 
@@ -236,6 +265,8 @@ def load_ui_settings(layout: AtlasLayout) -> UISettings:
         subagent_persistent=raw.get("subagent_persistent", False),
         chat_history_visible=raw.get("chat_history_visible", True),
         tools_chat_mode=raw.get("tools_chat_mode", DEFAULT_TOOLS_CHAT_MODE),
+        idle_unload_seconds=raw.get("idle_unload_seconds", DEFAULT_IDLE_UNLOAD_SECONDS),
+        llama_threads=raw.get("llama_threads", DEFAULT_LLAMA_THREADS),
     ).normalized()
 
 
@@ -268,6 +299,8 @@ def save_ui_settings(layout: AtlasLayout, settings: UISettings) -> Path:
             "subagent_persistent": clean.subagent_persistent,
             "chat_history_visible": clean.chat_history_visible,
             "tools_chat_mode": clean.tools_chat_mode,
+            "idle_unload_seconds": clean.idle_unload_seconds,
+            "llama_threads": clean.llama_threads,
     }
     payload_obj.update(preserved)
     payload = json.dumps(payload_obj, indent=2, sort_keys=True) + "\n"

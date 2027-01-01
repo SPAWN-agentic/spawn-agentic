@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 import re
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -38,6 +39,19 @@ class BudgetSpec:
 
 
 # Smaller coding context leaves room in the 2048-token window for the answer and cuts CPU prompt time.
+# grounded turns send at most 2 short, deduped snippets with compact citation tags.
+GROUNDED_BUDGET_SPEC = BudgetSpec(
+    max_total_chars=1300,
+    system_chars=500,
+    plan_chars=0,
+    library_repo_chars=760,
+    memory_chars=160,
+    fixes_chars=0,
+    user_chars=600,
+)
+GROUNDED_MAX_SNIPPETS = 2
+GROUNDED_SNIPPET_CHARS = 300
+
 CODING_BUDGET_SPEC = BudgetSpec(
     max_total_chars=2600,
     system_chars=500,
@@ -76,8 +90,9 @@ def _clip(text: str, limit: int) -> str:
 class ContextBudgeter:
     """Packs System, Plan, FTS5 Library & Repo, Memory, Fixes, and User into strict char ceilings."""
 
-    def __init__(self, spec: BudgetSpec | None = None) -> None:
+    def __init__(self, spec: BudgetSpec | None = None, *, compact_citations: bool = False) -> None:
         self.spec = spec or BudgetSpec()
+        self.compact_citations = bool(compact_citations)
 
     def pack(
         self,
@@ -124,8 +139,14 @@ class ContextBudgeter:
             key=lambda h: (0 if getattr(h, "exact_headword_match", False) else 1, h.bm25_score),
         )
         lib_repo_entries: list[str] = []
+        if self.compact_citations:
+            sorted_cites = sorted_cites[:GROUNDED_MAX_SNIPPETS]
         for h in sorted_cites:
             snip = h.snippet.replace("\n", " ").strip()
+            if self.compact_citations:
+                snip = _clip(snip, GROUNDED_SNIPPET_CHARS)
+                lib_repo_entries.append(f"[{Path(h.relpath).name}] {snip}")
+                continue
             tag = f"{h.citation_tag} sha256:{h.sha256[:12]}"
             if getattr(h, "exact_headword_match", False):
                 tag += " [EXACT_HEADWORD]"
@@ -146,7 +167,8 @@ class ContextBudgeter:
 
         ref_parts: list[str] = []
         if lib_repo_slice:
-            ref_parts.append("=== LIBRARY & REPO CONTEXT ===\n" + lib_repo_slice)
+            header = "Library:" if self.compact_citations else "=== LIBRARY & REPO CONTEXT ==="
+            ref_parts.append(header + "\n" + lib_repo_slice)
         if mem_slice:
             ref_parts.append("=== PERSONAL MEMORY ===\n" + mem_slice)
         if fixes_slice:

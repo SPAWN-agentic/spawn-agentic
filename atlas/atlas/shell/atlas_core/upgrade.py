@@ -12,6 +12,7 @@ Safety rules enforced here:
 """
 from __future__ import annotations
 
+import ast
 import difflib
 import hashlib
 import json
@@ -44,6 +45,59 @@ FORBIDDEN_ADDITIONS = (
     ("self_replicate", "self-replication"),
     ("spawn_genesis", "self-replication"),
 )
+
+
+def _ast_symbols(source: str) -> dict[str, dict[str, str]]:
+    """Extract top-level functions, classes, and imports from Python source deterministically."""
+    result: dict[str, dict[str, str]] = {"functions": {}, "classes": {}, "imports": {}}
+    if not source.strip():
+        return result
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return result
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            result["functions"][node.name] = ast.dump(node, include_attributes=False)
+        elif isinstance(node, ast.ClassDef):
+            result["classes"][node.name] = ast.dump(node, include_attributes=False)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                result["imports"][alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                key = f"{mod}.{alias.name}" if mod else alias.name
+                result["imports"][key] = key
+    return result
+
+
+def _readable_before_after(rel: str, before: str, after: str) -> str:
+    """Format a human-readable Before/After diff without requiring unified-diff syntax knowledge."""
+    b_lines = before.splitlines()
+    a_lines = after.splitlines()
+    matcher = difflib.SequenceMatcher(None, b_lines, a_lines)
+    groups = list(matcher.get_grouped_opcodes(n=2))
+    if not groups:
+        return f"=== {rel} ===\n(No line changes.)"
+    out = [f"=== {rel} ==="]
+    for idx, group in enumerate(groups, start=1):
+        b_start, b_end = group[0][1], group[-1][2]
+        a_start, a_end = group[0][3], group[-1][4]
+        out.append(f"Change {idx}:")
+        out.append(f"  Before (lines {b_start + 1}-{max(b_start + 1, b_end)}):")
+        if b_start == b_end:
+            out.append("    (nothing here before)")
+        else:
+            for ln in range(b_start, b_end):
+                out.append(f"    {ln + 1:>4} | {b_lines[ln]}")
+        out.append(f"  After (lines {a_start + 1}-{max(a_start + 1, a_end)}):")
+        if a_start == a_end:
+            out.append("    (removed)")
+        else:
+            for ln in range(a_start, a_end):
+                out.append(f"    {ln + 1:>4} | {a_lines[ln]}")
+    return "\n".join(out)
 
 
 def _sha(path: Path) -> str:
@@ -183,6 +237,7 @@ class UpgradeManager:
             (copy / rel).parent.mkdir(parents=True, exist_ok=True)
             (copy / rel).write_text(content, encoding="utf-8")
         self._refresh_manifest(stage)
+        explanation = self.explain_proposal(cleaned, summary=summary)
         state = {
             "status": "proposed",
             "created": stamp,
@@ -194,12 +249,133 @@ class UpgradeManager:
             "copied_files": copied,
             "before_hashes": before_hashes,
             "diff": "\n".join(diff_parts),
-            "plain": self._plain(cleaned, changed_lines),
+            "readable_diff": explanation["readable_diff"],
+            "explanation": explanation,
+            "plain": explanation["plain_text"],
             "approved": False,
         }
         self._save(state)
         self._journal("proposed", files=state["files"], changed_lines=changed_lines, copy=str(copy))
         return {"ok": True, **state}
+
+    def explain_proposal(self, changes: dict[str, str], summary: str = "") -> dict[str, Any]:
+        """Produce a plain-English summary of what is changing, why, and a readable Before/After diff."""
+        file_summaries: list[dict[str, Any]] = []
+        readable_parts: list[str] = []
+        total_added = 0
+        total_removed = 0
+        for rel, content in sorted(changes.items()):
+            live = self.app_dir / rel
+            existed = live.is_file()
+            before = live.read_text(encoding="utf-8") if existed else ""
+            b_lines = before.splitlines()
+            a_lines = content.splitlines()
+            added = removed = 0
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, b_lines, a_lines).get_opcodes():
+                if tag in ("replace", "delete"):
+                    removed += i2 - i1
+                if tag in ("replace", "insert"):
+                    added += j2 - j1
+            total_added += added
+            total_removed += removed
+
+            before_sym = _ast_symbols(before)
+            after_sym = _ast_symbols(content)
+            funcs_added = sorted(set(after_sym["functions"]) - set(before_sym["functions"]))
+            funcs_removed = sorted(set(before_sym["functions"]) - set(after_sym["functions"]))
+            funcs_modified = sorted(
+                k for k in (set(before_sym["functions"]) & set(after_sym["functions"]))
+                if before_sym["functions"][k] != after_sym["functions"][k]
+            )
+            classes_added = sorted(set(after_sym["classes"]) - set(before_sym["classes"]))
+            classes_removed = sorted(set(before_sym["classes"]) - set(after_sym["classes"]))
+            classes_modified = sorted(
+                k for k in (set(before_sym["classes"]) & set(after_sym["classes"]))
+                if before_sym["classes"][k] != after_sym["classes"][k]
+            )
+            imports_added = sorted(set(after_sym["imports"]) - set(before_sym["imports"]))
+            imports_removed = sorted(set(before_sym["imports"]) - set(after_sym["imports"]))
+
+            details: list[str] = []
+            if funcs_added:
+                details.append("adds function(s) " + ", ".join(funcs_added))
+            if funcs_modified:
+                details.append("updates function(s) " + ", ".join(funcs_modified))
+            if funcs_removed:
+                details.append("removes function(s) " + ", ".join(funcs_removed))
+            if classes_added:
+                details.append("adds class(es) " + ", ".join(classes_added))
+            if classes_modified:
+                details.append("updates class(es) " + ", ".join(classes_modified))
+            if classes_removed:
+                details.append("removes class(es) " + ", ".join(classes_removed))
+            if imports_added:
+                details.append("adds import(s) " + ", ".join(imports_added))
+            if imports_removed:
+                details.append("removes import(s) " + ", ".join(imports_removed))
+            if not details:
+                details.append("updates module-level code or constants")
+
+            verb = "edits" if existed else "adds"
+            bullet = f"- {verb} {rel}: {'; '.join(details)} (+{added} / -{removed} lines)."
+            file_summaries.append({
+                "file": rel,
+                "action": verb,
+                "added_lines": added,
+                "removed_lines": removed,
+                "functions_added": funcs_added,
+                "functions_modified": funcs_modified,
+                "functions_removed": funcs_removed,
+                "classes_added": classes_added,
+                "classes_modified": classes_modified,
+                "classes_removed": classes_removed,
+                "imports_added": imports_added,
+                "imports_removed": imports_removed,
+                "summary": bullet,
+            })
+            readable_parts.append(_readable_before_after(rel, before, content))
+
+        why = summary.strip() if summary and summary.strip() else "No reason was provided by the caller; review the file changes below."
+        total_lines = total_added + total_removed
+        headline = f"This proposal changes {len(changes)} file(s), {total_lines} line(s) in total (+{total_added} / -{total_removed})."
+        plain_lines = [
+            headline,
+            f"Why: {why}",
+            "What changes:",
+            *[fs["summary"] for fs in file_summaries],
+            "Safety: staged in a separate copy, must pass tests, and creates a backup with one-click Undo. Nothing changes in the installed ATLAS until you approve it.",
+        ]
+        return {
+            "headline": headline,
+            "why": why,
+            "file_summaries": file_summaries,
+            "readable_diff": "\n\n".join(readable_parts),
+            "plain_text": "\n".join(plain_lines),
+            "safety": {
+                "files": len(changes),
+                "max_files": MAX_FILES,
+                "changed_lines": total_lines,
+                "max_changed_lines": MAX_CHANGED_LINES,
+                "copy_only": True,
+                "backup_and_undo": True,
+            },
+        }
+
+    def approval_preview(self) -> Optional[dict[str, Any]]:
+        """Return the plain-English summary, why, readable Before/After diff, and test status for the open proposal."""
+        state = self.current()
+        if not state:
+            return None
+        return {
+            "status": state.get("status"),
+            "summary": state.get("summary", ""),
+            "plain": state.get("plain", ""),
+            "explanation": state.get("explanation"),
+            "readable_diff": state.get("readable_diff") or state.get("diff", ""),
+            "diff": state.get("diff", ""),
+            "test_report": state.get("test_report", ""),
+            "can_apply": state.get("status") == "tested",
+        }
 
     def _plain(self, changes: dict[str, str], changed_lines: int) -> str:
         lines = [f"This proposal changes {len(changes)} file(s), {changed_lines} line(s) in total:"]
