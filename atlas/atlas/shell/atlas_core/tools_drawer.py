@@ -24,6 +24,7 @@ from .checker import check_python, format_check_report
 from .local_search import LocalSearch, add_search_folder, list_search_folders, remove_search_folder
 from .narrator import narrate
 from . import languages as L
+from .explainer_vocab import apply_vocabulary
 from .paths import AtlasLayout
 from .snippets import SnippetStore
 from .terminal import CodingTerminal, TerminalError, issue_approval
@@ -1103,6 +1104,7 @@ class ToolsDrawer:
         result = narrate(code, checker_result=checked, terminal_result=terminal,
                          filename=(last or {}).get("path") if terminal else None)
         result = complete_python_explanation(code, result)
+        result = apply_vocabulary(code, lang, result, getattr(self, "layout", None))
         self.explain_narration = result
         self.explain_code_text = code
         self.explain_list = explain_steps(code, result)
@@ -1127,6 +1129,7 @@ class ToolsDrawer:
         except Exception:
             ref = None
         result = L.explain_language(code, lang, reference=ref)
+        result = apply_vocabulary(code, lang, result, getattr(self, "layout", None))
         self.explain_narration = result
         self.explain_code_text = code
         self.explain_list = L.explain_steps_for_language(code, result)
@@ -1253,9 +1256,13 @@ class ToolsDrawer:
         lang = self._explain_lang
         if lang != "python" and lang in L.LANGUAGES:
             result = L.explain_language(code, lang, model_notes=notes)
-            # Preserve references already found in the original explanation.
+            # Preserve references and pack explanations already found in the original explanation.
             old = {e["line"]: e for e in self.explain_narration.get("entries") or []}
             for e in result["entries"]:
+                if e["line"] in old and old[e["line"]].get("source") == "pack" and e.get("known") is False:
+                    saved = dict(old[e["line"]])
+                    e.clear()
+                    e.update(saved)
                 if e["line"] in old and old[e["line"]].get("reference"):
                     e["reference"] = old[e["line"]]["reference"]
             return L.explain_steps_for_language(code, result)

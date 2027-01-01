@@ -8,9 +8,9 @@ list. The file is only read, never opened or executed, and nothing is uploaded.
 
 from __future__ import annotations
 
-from wraith.dashboard.theme import AMBER, BG, DIM, FAINT, RED
+from wraith.dashboard.theme import AMBER, BG, DIM, FAINT, RED, WARNING
 
-RISK_COLORS = {"LOW": AMBER, "MEDIUM": AMBER, "HIGH": RED}
+RISK_COLORS = {"LOW": AMBER, "MEDIUM": WARNING, "HIGH": RED}
 
 
 def risk_badge_text(risk: str) -> str:

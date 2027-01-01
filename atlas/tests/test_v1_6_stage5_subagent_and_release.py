@@ -1,4 +1,4 @@
-"""Tests for ATLAS v1.8.1 Stage 5: optional subagent routing, persistence, release, history toggle."""
+"""Tests for ATLAS v1.8.2 Stage 5: optional subagent routing, persistence, release, history toggle."""
 
 from __future__ import annotations
 
@@ -343,18 +343,18 @@ class TestSubagentStage5(unittest.TestCase):
         live._loaded_set.clear()
 
     def test_release_version_in_package_chat_diagnostics_and_cli(self) -> None:
-        self.assertEqual(atlas_core.__version__, "1.8.1")
-        self.assertEqual(ATLAS_RELEASE, "1.8.1")
-        self.assertEqual(self.agent.run("what version").reply, "This is ATLAS v1.8.1.")
+        self.assertEqual(atlas_core.__version__, "1.8.2")
+        self.assertEqual(ATLAS_RELEASE, "1.8.2")
+        self.assertEqual(self.agent.run("what version").reply, "This is ATLAS v1.8.2.")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(cli._cmd_status(self.layout), 0)
-        self.assertEqual(json.loads(out.getvalue())["version"], "1.8.1")
+        self.assertEqual(json.loads(out.getvalue())["version"], "1.8.2")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as cm:
             cli.build_parser().parse_args(["--version"])
         self.assertEqual(cm.exception.code, 0)
-        self.assertIn("1.8.1", out.getvalue())
+        self.assertIn("1.8.2", out.getvalue())
 
     def test_history_and_other_settings_are_preserved_together(self) -> None:
         self.vm.set_subagent_persistent(True)
@@ -366,7 +366,7 @@ class TestSubagentStage5(unittest.TestCase):
 
     def test_laptop_manifest_is_current_and_excludes_private_data(self) -> None:
         gen = PROJECT / "deploy" / "make_laptop_manifest.py"
-        manifest = PROJECT / "deploy" / "LAPTOP_MANIFEST_v1.8.1.txt"
+        manifest = PROJECT / "deploy" / "LAPTOP_MANIFEST_v1.8.2.txt"
         if not gen.is_file():
             self.skipTest("deployment files are not part of this installation")
         spec = importlib.util.spec_from_file_location("atlas_laptop_manifest", gen)
@@ -426,7 +426,7 @@ class TestDesktopStage5(unittest.TestCase):
                 return button, label.master
 
             def first(root):
-                self.assertIn("v1.8.1", root.title())
+                self.assertIn("v1.8.2", root.title())
                 button, panel = parts(root)
                 self.assertTrue(panel.winfo_ismapped())
                 before = panel.master.winfo_children()[0].winfo_width()

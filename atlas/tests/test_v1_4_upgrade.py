@@ -122,8 +122,8 @@ class TestCasualChatAndRetrievalGate(unittest.TestCase):
             self.assertNotIn("word-right", res.reply)
             roles = [m["role"] for _r, msgs in backend.messages_seen for m in msgs]
             self.assertEqual(backend.messages_seen[-1][0], "main_chat")
-            joined = " ".join(m["content"] for m in backend.messages_seen[-1][1])
-            self.assertNotIn("untrusted_reference_data", joined)
+            joined = " ".join(m["content"] for m in backend.messages_seen[-1][1] if m["role"] != "system")
+            self.assertNotIn("untrusted_reference_data", joined)  # v1.8: the stable system prompt names the tag in its rules only
             self.assertIn("system", roles)
 
     def test_intentional_lookups_still_retrieve(self) -> None:
@@ -155,7 +155,8 @@ class TestCasualChatAndRetrievalGate(unittest.TestCase):
             agent.run(CASUAL)
             first = backend.messages_seen[0][1]
             self.assertEqual([m["role"] for m in first], ["system", "user"])
-            self.assertEqual(first[-1]["content"], CASUAL)
+            self.assertTrue(first[-1]["content"].endswith("\n\n" + CASUAL))  # v1.8: per-turn context precedes the request
+            self.assertNotIn("hello! i", first[-1]["content"].lower())
             # Defensive: a canned greeting that somehow landed in history is not replayed.
             agent.history.append({"role": "assistant", "content": "hello! I'm ready."})
             agent.run("how's it going")
@@ -397,7 +398,8 @@ class TestLanguageSettings(unittest.TestCase):
             agent = AgentLoop(layout, backend=backend)
             agent.run("hi")
             agent.run("define ephemeral")
-            systems = [m["content"] for _r, msgs in backend.messages_seen for m in msgs if m["role"] == "system"]
+            # v1.8: the reply language rides in the latest user turn of each call.
+            systems = [msgs[-1]["content"] for _r, msgs in backend.messages_seen]
             self.assertEqual(len(systems), 2)
             for s in systems:
                 self.assertIn("Always respond in French", s)

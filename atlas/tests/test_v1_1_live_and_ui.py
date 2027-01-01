@@ -165,7 +165,7 @@ class TestV11LiveBrainAndSelect(unittest.TestCase):
                 self.assertEqual(starts, ["qwen2.5-1.5b-instruct"])
                 self.assertEqual(backend.active_model, "qwen2.5-1.5b-instruct")
                 self.assertEqual(backend.peak_concurrent, 1)
-                self.assertIn("Live 1.5B loopback reply", r1.reply)
+                self.assertIn("Start a project from a recipe", r1.reply)  # v1.8.1: small talk is steered toward coding
                 self.assertNotIn("SYSTEM:", r1.reply)
                 self.assertNotIn("SYSTEM:", r2.reply)
 

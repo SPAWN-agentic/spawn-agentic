@@ -22,7 +22,7 @@ build-backend = "setuptools.build_meta"
 include = ["wraith*"]
 
 [tool.setuptools.package-data]
-wraith = ["db/migrations/*.sql", "dashboard/*.ico", "ai/*.txt"]
+wraith = ["db/migrations/*.sql", "dashboard/*.ico", "dashboard/assets/*", "ai/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

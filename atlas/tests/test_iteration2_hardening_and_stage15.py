@@ -270,10 +270,10 @@ class TestAddendumsAndStage15Upgrades(unittest.TestCase):
         self.assertEqual(get_robot_frame("thinking", tick=1), ROBOT_FRAMES["thinking_right"])
         wa = get_robot_frame("working", tick=0)
         self.assertEqual(wa[:6] + wa[7:], ROBOT_FRAMES["working_a"][:6] + ROBOT_FRAMES["working_a"][7:])
-        self.assertEqual(wa[6], "001100111100111000")  # left stubby arm bounced up 1px
+        self.assertEqual(wa[6], "000100111100111000")  # left stubby arm bounced up 1px (v1.8.1 stray-pixel fix)
         wb = get_robot_frame("working", tick=1)
         self.assertEqual(wb[:6] + wb[7:], ROBOT_FRAMES["working_b"][:6] + ROBOT_FRAMES["working_b"][7:])
-        self.assertEqual(wb[6], "000111001111001100")  # right stubby arm bounced up 1px
+        self.assertEqual(wb[6], "000111001111001000")  # right stubby arm bounced up 1px (v1.8.1 stray-pixel fix)
         self.assertEqual(get_robot_frame("success", tick=0), ROBOT_FRAMES["success"])
         self.assertEqual(get_robot_frame("alert", tick=0), ROBOT_FRAMES["alert"])
         self.assertTrue(render_sprite_rects("success", tick=0))

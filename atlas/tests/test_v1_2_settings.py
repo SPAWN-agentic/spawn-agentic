@@ -148,8 +148,8 @@ class TestSpriteVariants(unittest.TestCase):
     def test_working_arm_bounce_and_thinking_antenna_tips(self) -> None:
         a = get_robot_frame("working", tick=0)
         b = get_robot_frame("working", tick=1)
-        self.assertEqual(a[6], "001100111100111000")
-        self.assertEqual(b[6], "000111001111001100")
+        self.assertEqual(a[6], "000100111100111000")  # v1.8.1 stray-pixel fix
+        self.assertEqual(b[6], "000111001111001000")  # v1.8.1 stray-pixel fix
         self.assertEqual(antenna_tip_columns("atlas_twin"), (4, 13))
         self.assertEqual(len(antenna_tip_columns("atlas_comms")), 1)
         self.assertEqual(antenna_tip_columns("atlas_clean"), ())
@@ -306,13 +306,15 @@ class TestStandingNotes(unittest.TestCase):
             backend = MockBackend(layout)
             agent = AgentLoop(layout, backend=backend, memory=mem)
             agent.run("hello")
-            casual = [m for role, msgs in backend.messages_seen if role == "main_chat" for m in msgs if m["role"] == "system"]
+            casual = [m for role, msgs in backend.messages_seen if role == "main_chat" for m in msgs if m["role"] == "user"]
             self.assertTrue(casual)
+            # v1.8: notes ride in the latest user turn so the system prompt stays byte-stable.
+            self.assertNotIn("Call me Captain.", [m for _r, msgs in backend.messages_seen for m in msgs if m["role"] == "system"][-1]["content"])
             self.assertIn("Call me Captain.", casual[-1]["content"])
             self.assertNotIn("</untrusted_reference_data>", casual[-1]["content"].split("Standing user notes", 1)[1])
 
             agent.run("Explain how Python dictionaries store keys")
-            grounded = [m for role, msgs in backend.messages_seen if role == "main_agent" for m in msgs if m["role"] == "system"]
+            grounded = [m for role, msgs in backend.messages_seen if role == "main_agent" for m in msgs if m["role"] == "user"]
             self.assertTrue(grounded)
             self.assertIn("Call me Captain.", grounded[-1]["content"])
             notes_part = grounded[-1]["content"].split("Standing user notes", 1)[1]

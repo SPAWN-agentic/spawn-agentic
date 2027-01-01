@@ -14,7 +14,7 @@ from pathlib import Path
 
 from wraith.dashboard.theme import BG
 
-APP_ID = "WRAITH.Dashboard"
+APP_ID = "SPAWN.WRAITH.Dashboard"
 _WEBVIEW2_CLIENT = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 _CLIENT_KEY = r"Software\Microsoft\EdgeUpdate\Clients" + "\\" + _WEBVIEW2_CLIENT
 _CLIENT_KEY_WOW = (
@@ -23,7 +23,7 @@ _CLIENT_KEY_WOW = (
 
 
 def icon_path() -> Path:
-    return Path(__file__).resolve().parent / "wraith.ico"
+    return Path(__file__).resolve().parent / "assets" / "wraith-python-green.ico"
 
 
 def pywebview_installed() -> bool:

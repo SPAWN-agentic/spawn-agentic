@@ -611,6 +611,9 @@ def reference_lookup(search: Any, lang: str):
             low = base.lower()
             if "readme" in low or "manifest" in low:
                 continue
+            # Explainer vocabulary is used only for lines without a built-in explanation.
+            if low.startswith("atlas-explainer-") and low.endswith("-vocabulary.txt"):
+                continue
             if token and token in low:
                 return base
         return None
