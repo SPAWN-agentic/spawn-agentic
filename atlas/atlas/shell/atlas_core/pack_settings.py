@@ -101,7 +101,7 @@ def load_pack_settings(layout: AtlasLayout) -> dict[str, bool]:
     except (OSError, ValueError):
         saved = {}
     # Without a saved choice every pack stays on (the original behaviour). The laptop install
-    # writes the defaults: coding, language, shell, foundations, agentic and Python packs on.
+    # writes the default settings: coding, language, shell, foundations, agentic and Python packs on.
     configured = _settings_path(layout).is_file()
     result = {}
     for pack in installed_packs(layout):

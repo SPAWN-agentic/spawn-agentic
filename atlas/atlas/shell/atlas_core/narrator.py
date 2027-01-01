@@ -93,6 +93,133 @@ def _arguments(args: ast.arguments) -> str:
     return ", ".join(parts)
 
 
+def why_and_traps(code: str, *, tree: Optional[ast.AST] = None) -> list[dict[str, Any]]:
+    """Return deterministic, AST-bound 'why this way' + 'common traps' insights for Python code.
+
+    Every insight is grounded in an actual syntax-tree node present in code and cites its real line number.
+    """
+    if tree is None:
+        try:
+            tree = ast.parse(code)
+        except (SyntaxError, ValueError, RecursionError):
+            return []
+
+    insights: list[dict[str, Any]] = []
+    seen_kinds: set[str] = set()
+
+    def record(kind: str, line: int, why: str, trap: str, *, specific: bool = False) -> None:
+        key = f"{kind}:{line}" if specific else kind
+        if key in seen_kinds:
+            return
+        seen_kinds.add(key)
+        insights.append({"kind": kind, "line": line, "why": why, "trap": trap})
+
+    for node in ast.walk(tree):
+        ln = int(getattr(node, "lineno", 0) or 0)
+        if ln <= 0:
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            mutable_defaults = [
+                d for d in list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
+                if isinstance(d, (ast.List, ast.Dict, ast.Set))
+            ]
+            if mutable_defaults:
+                record(
+                    "mutable_default",
+                    ln,
+                    f"Function '{node.name}' gives a parameter a default value so callers can omit it.",
+                    f"Trap on line {ln}: using a mutable default ([] / {{}} / set()) shares the same object across every call. Use None as the default and create a fresh list/dict inside the function.",
+                    specific=True,
+                )
+            else:
+                record(
+                    "function",
+                    ln,
+                    f"Grouping steps into function '{node.name}' lets you reuse and test them without copy-pasting.",
+                    "Common trap: forgetting 'return' makes a function return None even if you computed a value inside it.",
+                )
+        elif isinstance(node, ast.ClassDef):
+            record(
+                "class",
+                ln,
+                f"Class '{node.name}' bundles related data and the functions that operate on it into one blueprint.",
+                "Common trap: forgetting 'self' as the first parameter of a method causes a TypeError when you call it.",
+            )
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            record(
+                "with",
+                ln,
+                "A 'with' block automatically closes the file or resource when it finishes, even if an error happens.",
+                "Common trap: trying to read or write the handle after the 'with' block ends raises ValueError (I/O on closed file).",
+            )
+        elif isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            bare = [h for h in node.handlers if h.type is None]  # type: ignore[attr-defined]
+            if bare:
+                b_ln = int(getattr(bare[0], "lineno", ln) or ln)
+                record(
+                    "bare_except",
+                    b_ln,
+                    "A try/except block catches runtime errors so one bad input does not crash the whole script.",
+                    f"Trap on line {b_ln}: a bare 'except:' catches everything, including Ctrl+C and typos. Catch specific errors like ValueError or OSError instead.",
+                    specific=True,
+                )
+            else:
+                record(
+                    "try",
+                    ln,
+                    "A try/except block handles expected failures gracefully instead of crashing the whole program.",
+                    "Common trap: catching an error and silently passing ('pass') hides bugs; log or return a clear message.",
+                )
+        elif isinstance(node, ast.If):
+            if isinstance(node.test, ast.Compare) and _show(node.test) == "__name__ == '__main__'":
+                record(
+                    "main_guard",
+                    ln,
+                    "Checking __name__ == '__main__' lets the file run directly while staying safe to import in tests.",
+                    "Common trap: putting top-level work outside this guard runs it every time another file imports this module.",
+                )
+            else:
+                record(
+                    "if",
+                    ln,
+                    "An 'if' branch lets the program choose different actions based on real data.",
+                    "Common trap: writing '=' (assignment) instead of '==' (comparison), or forgetting edge cases like empty input.",
+                )
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            record(
+                "for",
+                ln,
+                "A 'for' loop walks through items one by one without manual index math.",
+                "Common trap: adding or removing items from a list while looping over that same list skips elements; loop over a copy instead.",
+            )
+        elif isinstance(node, ast.While):
+            record(
+                "while",
+                ln,
+                "A 'while' loop repeats until a condition stops being true, useful when you don't know the count ahead of time.",
+                "Common trap: forgetting to update the variable checked in the condition creates an infinite loop.",
+            )
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            record(
+                "import",
+                ln,
+                "Importing reuses tested building blocks instead of rewriting standard functionality from scratch.",
+                "Common trap: naming your own script the same as a built-in module (like json.py or random.py) shadows the real module.",
+            )
+        elif isinstance(node, ast.Compare):
+            if any(isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops):
+                if any(isinstance(c, ast.Constant) and not isinstance(c.value, (bool, type(None))) for c in node.comparators):
+                    record(
+                        "is_literal",
+                        ln,
+                        "Using 'is' checks whether two variables point to the exact same object in memory.",
+                        f"Trap on line {ln}: use '==' instead of 'is' when comparing numbers or strings; 'is' is only for None/True/False.",
+                        specific=True,
+                    )
+
+    insights.sort(key=lambda item: item["line"])
+    return insights
+
 def narrate(
     code: str,
     *,
@@ -445,6 +572,17 @@ def narrate(
         where = f"Line {item['line']}: {item['code'].strip()}" if item["line"] is not None else "Result"
         detail = f" {item['message']}" if item["message"] else ""
         rendered.append(f"{where}\n  {item['explanation']}{(' Reported:' + detail) if detail else ''}")
+    insights = why_and_traps(code, tree=tree) if tree is not None else []
+    if insights:
+        rendered.append("Why this way & common traps:")
+        for ins in insights:
+            rendered.append(f"Line {ins['line']}: Why: {ins['why']} Trap: {ins['trap']}")
     if not rendered:
         rendered.append("There is no code to explain yet.")
-    return {"syntax_ok": tree is not None, "entries": entries, "diagnostics": diagnostics, "text": "\n".join(rendered)}
+    return {
+        "syntax_ok": tree is not None,
+        "entries": entries,
+        "diagnostics": diagnostics,
+        "insights": insights,
+        "text": "\n".join(rendered),
+    }

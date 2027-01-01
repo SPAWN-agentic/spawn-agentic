@@ -50,7 +50,7 @@ class TestAgentLoop(unittest.TestCase):
                 if step_counter["n"] == 1:
                     # Verify library context was automatically injected into 1.5B prompt
                     self.assertIn("<untrusted_reference_data>", prompt)
-                    self.assertIn("LIBRARY & REPO CONTEXT", prompt)
+                    self.assertIn("Library:", prompt)  # v1.8: compact citation header
                     self.assertIn("python-quickref.md", prompt)
                     return json.dumps({
                         "tool": "workspace_write",

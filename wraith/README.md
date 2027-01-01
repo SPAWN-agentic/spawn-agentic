@@ -492,6 +492,18 @@ The owner framework is `docs/WRAITH_FRAMEWORK.txt`. Its roadmap is the source fo
 
 Section XIX of the framework is still open. `ARCHITECTURE.md` lists those items and the encryption choices this phase implemented because they were specified for it.
 
+## WRAITH (Rust)
+
+[rust/](rust/) holds WRAITH (Rust), a second edition of WRAITH written in Rust. It is a local defensive security tool with a command-line program (`wraith`) and a desktop window (`wraith-ui`), for Linux and Windows. It starts disarmed, and actions that change the system need the owner to arm it.
+
+The folder contains the signed release: the Linux and Windows builds, `release-manifest.json`, `release.pub`, and the Rust source in `rust/source/`. Check it from inside `rust/`:
+
+```
+./wraith verify release-manifest.json
+```
+
+Verification checks the Ed25519 signature against the pinned public key and rejects any changed, missing, or unlisted file. Build steps are in [rust/README.md](rust/README.md).
+
 ## Layout of this repository
 
 ```

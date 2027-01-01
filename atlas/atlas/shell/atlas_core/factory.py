@@ -1,4 +1,4 @@
-"""Brick factory: chainable factory bricks, a project builder, and gated self-upgrade proposals.
+"""Brick factory: chainable factory bricks, auto-dependency resolution, natural-language builds, and gated self-upgrade.
 
 Deterministic and offline. The builder writes only inside the workspace. Self-upgrade changes are
 made in a copy, tested there, applied only after explicit approval, and backed up for undo.
@@ -9,6 +9,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -64,6 +65,49 @@ RECIPES: dict[str, dict[str, Any]] = {
     },
 }
 
+# Bricks imported directly by each goal's MAIN_TEMPLATES[goal], used by auto-resolution so main.py always imports cleanly.
+GOAL_REQUIRED_BRICKS: dict[str, tuple[str, ...]] = {
+    "chat": ("llama_client", "chat_loop", "memory_jsonl", "config_loader"),
+    "organize": ("file_organizer_rules", "logging_setup"),
+    "gui": ("tkinter_skeleton", "config_loader"),
+    "agent": ("llama_client", "tool_registry", "memory_jsonl", "logging_setup", "config_loader", "agent_skeleton"),
+}
+
+_RECIPE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "file_organizer_cli": (
+        "organize", "organizer", "sort", "folder", "files", "file", "csv", "csvs",
+        "database", "sqlite", "cli", "command", "rename", "move", "clean", "watch",
+        "watches", "watcher", "convert", "batch", "backup", "directory", "folder",
+    ),
+    "agent_tools_memory": (
+        "agent", "tool", "tools", "autonomous", "memory", "workflow", "multi-step",
+        "planner", "automate", "automation", "task", "tasks",
+    ),
+    "tkinter_mini_app": (
+        "gui", "window", "tkinter", "button", "desktop", "form", "ui", "screen",
+        "popup", "interface", "widget",
+    ),
+    "simple_chat_agent": (
+        "chat", "chatbot", "talk", "conversation", "reply", "ask", "prompt", "tutor",
+    ),
+}
+
+_EXTRA_BRICK_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "file_watcher": ("watch", "watches", "watching", "watcher", "monitor", "poll", "lands"),
+    "approval_gate": ("approve", "approval", "confirm", "gate", "permission"),
+    "retry_loop": ("retry", "retries", "backoff", "resilient"),
+    "golden_tests": ("golden", "benchmark", "eval", "expected"),
+    "logging_setup": ("log", "logging", "audit", "journal"),
+    "memory_jsonl": ("memory", "remember", "recall"),
+    "cli_skeleton": ("cli", "terminal", "subcommand"),
+}
+
+_STOPWORDS = {
+    "a", "an", "the", "that", "this", "for", "with", "into", "from", "and", "or",
+    "of", "to", "in", "on", "my", "me", "build", "make", "create", "tool", "app",
+    "script", "program", "please", "want", "need", "uses", "using",
+}
+
 
 def brick_source(brick_id: str) -> str:
     return (FACTORY_DIR / f"{brick_id}.py").read_text(encoding="utf-8")
@@ -71,6 +115,16 @@ def brick_source(brick_id: str) -> str:
 
 def list_factory_bricks() -> list[dict[str, Any]]:
     return [{"id": bid, **meta} for bid, meta in BRICKS.items()]
+
+
+def _slot_providers() -> dict[str, str]:
+    """Deterministic mapping from provides-slot name to the first factory brick providing it."""
+    providers: dict[str, str] = {}
+    for bid, meta in BRICKS.items():
+        for slot in meta.get("provides", ()):
+            if slot not in providers:
+                providers[slot] = bid
+    return providers
 
 
 def check_chain(brick_ids: list[str]) -> dict[str, Any]:
@@ -91,6 +145,66 @@ def check_chain(brick_ids: list[str]) -> dict[str, Any]:
     ok = not unknown and not missing and not duplicates and bool(brick_ids)
     return {"ok": ok, "unknown": unknown, "missing": missing, "duplicates": duplicates,
             "provides": sorted(provided)}
+
+
+def resolve_chain(brick_ids: list[str], *, goal: Optional[str] = None) -> dict[str, Any]:
+    """Deterministically auto-add missing factory bricks for required provides-slots and goal imports."""
+    initial = list(brick_ids)
+    initial_chain = check_chain(initial)
+    if not initial or initial_chain["unknown"] or initial_chain["duplicates"]:
+        return {"ok": False, "bricks": initial, "auto_added": [], "goal": goal, "chain": initial_chain}
+
+    providers = _slot_providers()
+    resolved: list[str] = list(initial)
+    auto_added: list[dict[str, str]] = []
+
+    def _provided_set() -> set[str]:
+        out: set[str] = set()
+        for b in resolved:
+            out.update(BRICKS[b]["provides"])
+        return out
+
+    def _fill_slots() -> None:
+        changed = True
+        while changed:
+            changed = False
+            provided = _provided_set()
+            for b in list(resolved):
+                for need in BRICKS[b]["requires"]:
+                    if need not in provided:
+                        provider = providers.get(need)
+                        if provider and provider not in resolved:
+                            resolved.append(provider)
+                            provided.update(BRICKS[provider]["provides"])
+                            auto_added.append({
+                                "brick": provider,
+                                "slot": need,
+                                "reason": f"provides '{need}' required by {b}",
+                            })
+                            changed = True
+
+    _fill_slots()
+    effective_goal = goal or ProjectBuilder._infer_goal(sorted(_provided_set()))
+    if effective_goal in GOAL_REQUIRED_BRICKS:
+        for req_brick in GOAL_REQUIRED_BRICKS[effective_goal]:
+            if req_brick not in resolved and req_brick in BRICKS:
+                slot = BRICKS[req_brick]["provides"][0] if BRICKS[req_brick]["provides"] else ""
+                resolved.append(req_brick)
+                auto_added.append({
+                    "brick": req_brick,
+                    "slot": slot,
+                    "reason": f"required by {effective_goal} main.py",
+                })
+        _fill_slots()
+
+    final_chain = check_chain(resolved)
+    return {
+        "ok": final_chain["ok"],
+        "bricks": resolved,
+        "auto_added": auto_added,
+        "goal": effective_goal,
+        "chain": final_chain,
+    }
 
 
 def format_chain(result: dict[str, Any]) -> str:
@@ -120,6 +234,142 @@ def _safe_name(name: str) -> str:
     if not cleaned or cleaned.startswith("."):
         raise BuilderError("Give the project a simple name.")
     return cleaned[:60]
+
+
+def _slug_from_description(description: str) -> str:
+    words = [w for w in re.findall(r"[a-z0-9]+", description.lower()) if w not in _STOPWORDS]
+    if not words:
+        words = re.findall(r"[a-z0-9]+", description.lower())
+    slug = "_".join(words[:4]) or "custom_tool"
+    return _safe_name(slug)
+
+
+def _keyword_plan(description: str) -> dict[str, Any]:
+    tokens = set(re.findall(r"[a-z0-9-]+", description.lower()))
+    scores: dict[str, int] = {}
+    matched_terms: dict[str, list[str]] = {}
+    for rid, keywords in _RECIPE_KEYWORDS.items():
+        hits = [kw for kw in keywords if kw in tokens]
+        scores[rid] = len(set(hits))
+        matched_terms[rid] = sorted(set(hits))
+
+    order = ("file_organizer_cli", "agent_tools_memory", "tkinter_mini_app", "simple_chat_agent")
+    best_recipe = max(order, key=lambda rid: (scores[rid], -order.index(rid)))
+    if scores[best_recipe] == 0:
+        best_recipe = "agent_tools_memory"
+
+    bricks = list(RECIPES[best_recipe]["bricks"])
+    extra_bricks: list[str] = []
+    for bid, keywords in _EXTRA_BRICK_KEYWORDS.items():
+        if any(kw in tokens for kw in keywords) and bid not in bricks:
+            bricks.append(bid)
+            extra_bricks.append(bid)
+
+    terms = matched_terms.get(best_recipe) or []
+    reason = (
+        f"Matched recipe '{best_recipe}' via keywords ({', '.join(terms)})"
+        if terms
+        else f"Defaulted to recipe '{best_recipe}' (no specific recipe keywords matched)"
+    )
+    if extra_bricks:
+        reason += f"; added extra brick(s): {', '.join(extra_bricks)}"
+    return {
+        "method": "keyword",
+        "recipe": best_recipe,
+        "bricks": bricks,
+        "extra_bricks": extra_bricks,
+        "name": _slug_from_description(description),
+        "reason": reason,
+    }
+
+
+def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    for candidate in (raw,):
+        try:
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    m = re.search(r"\{[\s\S]*\}", raw)
+    if m:
+        try:
+            parsed = json.loads(m.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            return None
+    return None
+
+
+def plan_natural_build(
+    description: str,
+    *,
+    backend: Optional[Any] = None,
+    model_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Map a plain-English build request to a recipe and brick stack.
+
+    Uses the local model when a backend/callable is provided and responds with a valid JSON plan;
+    otherwise falls back deterministically to offline keyword matching.
+    """
+    text = str(description or "").strip()
+    if not text:
+        raise BuilderError("Describe the tool you want to build.")
+
+    if backend is not None:
+        recipe_list = ", ".join(sorted(RECIPES))
+        brick_list = ", ".join(sorted(BRICKS))
+        prompt = (
+            "Map this user build request to one ATLAS recipe and optional extra bricks.\n"
+            f"Valid recipes: {recipe_list}\n"
+            f"Valid bricks: {brick_list}\n"
+            'Reply ONLY with JSON: {"recipe": "<recipe>", "extra_bricks": ["<brick>"], "name": "<short_slug>"}\n'
+            f"Request: {text}"
+        )
+        raw_reply = ""
+        try:
+            if callable(backend):
+                out = backend(prompt)
+                raw_reply = out.get("text", "") if isinstance(out, dict) else str(out)
+            elif hasattr(backend, "chat"):
+                mid = model_id or getattr(backend, "active_model", None) or getattr(backend, "main_model_id", "qwen2.5-1.5b-instruct")
+                raw_reply = backend.chat(
+                    mid,
+                    [{"role": "system", "content": "Return only valid JSON."}, {"role": "user", "content": prompt}],
+                    role="planner",
+                    max_tokens=160,
+                    temperature=0.0,
+                )
+        except Exception:
+            raw_reply = ""
+        parsed = _extract_json_object(raw_reply)
+        if parsed and parsed.get("recipe") in RECIPES:
+            rid = str(parsed["recipe"])
+            bricks = list(RECIPES[rid]["bricks"])
+            extra: list[str] = []
+            for item in parsed.get("extra_bricks") or []:
+                if isinstance(item, str) and item in BRICKS and item not in bricks:
+                    bricks.append(item)
+                    extra.append(item)
+            raw_name = str(parsed.get("name") or "").strip()
+            try:
+                proj_name = _safe_name(raw_name) if raw_name else _slug_from_description(text)
+            except BuilderError:
+                proj_name = _slug_from_description(text)
+            return {
+                "method": "model",
+                "recipe": rid,
+                "bricks": bricks,
+                "extra_bricks": extra,
+                "name": proj_name,
+                "reason": f"Selected recipe '{rid}' via local model" + (f" with {', '.join(extra)}" if extra else ""),
+            }
+
+    return _keyword_plan(text)
 
 
 MAIN_TEMPLATES = {
@@ -231,6 +481,10 @@ class ChatTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LocalModel("http://example.com:8080")
 
+    def test_main_module_imports(self):
+        import main
+        self.assertTrue(callable(getattr(main, "main", None)))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -262,6 +516,10 @@ class OrganizerTests(unittest.TestCase):
         result = organize(folder, dry_run=True)
         self.assertEqual([m["to"] for m in result["moves"]], ["data/data.csv"])
 
+    def test_main_module_imports(self):
+        import main
+        self.assertTrue(callable(getattr(main, "main", None)))
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -278,6 +536,10 @@ class GuiTests(unittest.TestCase):
     def test_config_defaults(self):
         from config_loader import load_config
         self.assertIn("name", load_config("missing-config.json"))
+
+    def test_main_module_imports(self):
+        import main
+        self.assertTrue(callable(getattr(main, "main", None)))
 
 
 if __name__ == "__main__":
@@ -340,16 +602,31 @@ class ProjectBuilder:
         return target
 
     def build(self, name: str, brick_ids: list[str], *, recipe: Optional[str] = None,
-              parent: str = "builds") -> dict[str, Any]:
-        chain = check_chain(brick_ids)
-        if not chain["ok"]:
-            return {"ok": False, "error": format_chain(chain), "chain": chain}
-        goal = RECIPES[recipe]["goal"] if recipe in RECIPES else self._infer_goal(chain["provides"])
+              parent: str = "builds", auto_resolve: bool = True,
+              plan: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        requested_goal = RECIPES[recipe]["goal"] if recipe in RECIPES else None
+        auto_added: list[dict[str, str]] = []
+        if auto_resolve:
+            resolved = resolve_chain(brick_ids, goal=requested_goal)
+            chain = resolved["chain"]
+            brick_ids = resolved["bricks"]
+            auto_added = resolved["auto_added"]
+            if not resolved["ok"]:
+                return {"ok": False, "error": format_chain(chain), "chain": chain, "auto_added": auto_added}
+            goal = requested_goal or resolved["goal"]
+        else:
+            chain = check_chain(brick_ids)
+            if not chain["ok"]:
+                return {"ok": False, "error": format_chain(chain), "chain": chain, "auto_added": []}
+            goal = requested_goal or self._infer_goal(chain["provides"])
+
         if goal is None:
-            return {"ok": False, "error": "The stack does not make a chat, agent, CLI or window app yet.", "chain": chain}
+            return {"ok": False, "error": "The stack does not make a chat, agent, CLI or window app yet.",
+                    "chain": chain, "auto_added": auto_added}
         target = self.project_dir(name, parent)
         if target.exists():
-            return {"ok": False, "error": f"{target.name} already exists in {parent}. Pick another name."}
+            return {"ok": False, "error": f"{target.name} already exists in {parent}. Pick another name.",
+                    "auto_added": auto_added}
         target.mkdir(parents=True)
         files = []
         for bid in brick_ids:
@@ -367,14 +644,54 @@ class ProjectBuilder:
             + ("Needs a screen (Tkinter, included with Python on Windows).\n" if goal == "gui" else ""),
             encoding="utf-8")
         files += ["main.py", "test_project.py", "config.json", "README.md", "REQUIREMENTS.txt"]
-        manifest = {"name": name, "recipe": recipe, "bricks": brick_ids, "goal": goal,
-                    "chain": chain, "files": files, "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        manifest: dict[str, Any] = {
+            "name": name,
+            "recipe": recipe,
+            "bricks": brick_ids,
+            "auto_added": auto_added,
+            "goal": goal,
+            "chain": chain,
+            "files": files,
+            "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        if plan is not None:
+            manifest["plan"] = plan
         (target / "project.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         files.append("project.json")
         result = self.verify(target)
-        result.update({"ok": result["tests_ok"] and result["check_ok"], "project": str(target),
-                       "files": files, "chain": chain, "goal": goal})
+        result.update({
+            "ok": result["tests_ok"] and result["check_ok"],
+            "project": str(target),
+            "files": files,
+            "bricks": brick_ids,
+            "auto_added": auto_added,
+            "chain": chain,
+            "goal": goal,
+        })
+        if plan is not None:
+            result["plan"] = plan
         return result
+
+    def build_from_description(
+        self,
+        description: str,
+        *,
+        name: Optional[str] = None,
+        backend: Optional[Any] = None,
+        model_id: Optional[str] = None,
+        parent: str = "builds",
+    ) -> dict[str, Any]:
+        """Build a tested project from a plain-English description."""
+        plan = plan_natural_build(description, backend=backend, model_id=model_id)
+        project_name = name or plan["name"]
+        return self.build(
+            project_name,
+            plan["bricks"],
+            recipe=plan["recipe"],
+            parent=parent,
+            auto_resolve=True,
+            plan=plan,
+        )
 
     @staticmethod
     def _infer_goal(provides: list[str]) -> Optional[str]:
@@ -391,7 +708,7 @@ class ProjectBuilder:
         spec = importlib.util.spec_from_file_location("readme_generator", FACTORY_DIR / "readme_generator.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        commands = {"chat": ["python main.py"], "organize": ["python main.py FOLDER", "python main.py FOLDER --apply"],
+        commands = {"chat": ["python main.py"], "organize": ["python main.py .", "python main.py . --apply"],
                     "gui": ["python main.py"], "agent": ["python main.py your task here"]}[goal]
         return mod.make_readme(name, "Built by the ATLAS brick factory.", [BRICKS[b]["name"] for b in brick_ids], commands)
 
@@ -425,5 +742,4 @@ class ProjectBuilder:
             out, tests_ok = "The generated tests timed out.", False
         finally:
             shutil.rmtree(run_dir, ignore_errors=True)
-        # the guard discovers test_candidate.py; generated file is test_project.py, handle below
         return {"check_ok": check_ok, "checks": checks, "tests_ok": tests_ok, "test_output": out}

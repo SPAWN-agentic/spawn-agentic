@@ -9,6 +9,8 @@ from typing import Sequence
 
 ICON_SIZES: tuple[int, ...] = (32, 64, 128)
 DEFAULT_ICON_PATH = Path(__file__).resolve().parent / "assets" / "atlas_robot.ico"
+WINDOW_ICON_ICO = Path(__file__).resolve().parents[2] / "assets" / "atlas.ico"
+WINDOW_ICON_PNG = Path(__file__).resolve().parents[2] / "assets" / "atlas_icon.png"
 
 
 def _hex_to_rgba(color: str, alpha: int = 255) -> tuple[int, int, int, int]:

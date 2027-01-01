@@ -15,13 +15,13 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from . import __version__
-from .agent import AgentLoop, DebugEventLog, record_debug_event
+from .agent import AgentLoop
 from .audit import AuditLedger
 from .brain import ModelBackend, select_backend
 from .budget import neutralize_untrusted_tags
 from .containment import ApprovalGrant, WorkspaceGuard
 from .gates import scrub_secrets
-from .icons import DEFAULT_ICON_PATH, ensure_robot_ico, render_robot_icon_png
+from .icons import DEFAULT_ICON_PATH, WINDOW_ICON_ICO, WINDOW_ICON_PNG, ensure_robot_ico, render_robot_icon_png
 from .library import IngestSummary, LibraryStore, SearchHit
 from .memory import STANDING_NOTES_MAX_CHARS, MemoryStore
 
@@ -262,10 +262,10 @@ ROBOT_FRAMES: dict[str, tuple[str, ...]] = {
     "alert": _twin("000110011110011000", _EYE_OPEN, _ARM_OPEN),
 }
 
-# Working arm bounce overlays: row index -> replacement row (stubby arm lifted by 1px while keeping square reading eyes intact)
+# Working frames keep the normal arm outline; only the square reading eyes move left or right.
 TWIN_ARM_BOUNCE: dict[str, tuple[int, str]] = {
-    "working_a": (6, "001100111100111000"),  # left arm up + square eyes reading left
-    "working_b": (6, "000111001111001100"),  # right arm up + square eyes reading right
+    "working_a": (6, _READ_L_TOP),
+    "working_b": (6, _READ_R_TOP),
 }
 
 
@@ -1410,6 +1410,7 @@ class ChatTurnResponse:
     robot_state: str
     tool_calls: int = 0
     subagent: bool = False
+    action: str = ""
 
 
 SETTINGS_MODAL_WIDTH = 560
@@ -1464,36 +1465,6 @@ def _model_basename(value: Any) -> str:
     if not text:
         return ""
     return Path(text.replace("\\", "/")).name
-
-
-def format_diagnostics_report(
-    *,
-    backend_mode: str,
-    main_model: str,
-    main_status: str,
-    subagent_model: str,
-    subagent_status: str,
-    events: Sequence[Any],
-) -> str:
-    """Plain-text DEBUG CONSOLE report (model status + chronological ring-buffer events), secret-scrubbed."""
-    lines = [
-        "ATLAS DEBUG CONSOLE",
-        f"ATLAS version: {__version__}",
-        f"Backend mode: {backend_mode or 'MOCK'}",
-        f"Main model: {main_model or '(auto-discovered default)'}  [{main_status or 'unknown'}]",
-        f"Subagent model: {subagent_model or '(auto-discovered 0.5B)'}  [{subagent_status or 'unknown'}]",
-        f"Recent events ({len(events)}):",
-    ]
-    if not events:
-        lines.append("  (no events recorded yet)")
-    for ev in events:
-        if hasattr(ev, "line"):
-            lines.append("  " + str(ev.line()))
-        elif isinstance(ev, (tuple, list)) and len(ev) >= 3:
-            lines.append(f"  {ev[0]}  {ev[1]}  {ev[2]}")
-        else:
-            lines.append("  " + str(ev))
-    return scrub_secrets("\n".join(lines))
 
 
 class AtlasViewModel:
@@ -1566,8 +1537,7 @@ class AtlasViewModel:
             else:
                 self.backend.unload()
                 self.backend.load(self.agent.main_model)
-        except Exception as exc:
-            record_debug_event(self.debug_log, "model_switch", f"main switch failed: {exc}")
+        except Exception:
             raise
         self.backend_mode = str(getattr(self.backend, "backend_mode", "MOCK"))
         self.is_live = bool(getattr(self.backend, "is_live", False))
@@ -1575,9 +1545,6 @@ class AtlasViewModel:
         current.selected_model_path = portable_model_ref(self.layout, gguf)
         save_ui_settings(self.layout, current)
         self.settings = load_ui_settings(self.layout)
-        record_debug_event(
-            self.debug_log, "model_switch", f"main -> {gguf.name} backend={self.backend_mode}"
-        )
         return self.backend_mode
 
     # ---- Settings: standing model notes ---------------------------------------------
@@ -1591,38 +1558,12 @@ class AtlasViewModel:
     def set_state(self, state: str) -> None:
         self.robot_state = state if state in ROBOT_STATE_COLORS else "idle"
 
-    @property
-    def debug_log(self) -> DebugEventLog:
-        """Shared ring buffer of structured debug events (owned by the agent loop)."""
-        log = getattr(self.agent, "debug_log", None)
-        if log is None:
-            log = DebugEventLog()
-            self.agent.debug_log = log
-        return log
-
-    def diagnostics_report(self) -> str:
-        """Secret-scrubbed DEBUG CONSOLE text: model paths/status, backend mode, recent events."""
-        main = _model_basename(self.selected_model_path())
-        if not main:
-            discovered = [_model_basename(m.get("path", "")) for m in self.available_models()]
-            main = (
-                f"(auto: {', '.join(d for d in discovered if d)})" if discovered else "(auto-discovered default)"
-            )
-        sub_path, sub_mode = self.subagent_settings()
-        sub = _model_basename(sub_path) or _model_basename(self.default_subagent_path())
-        loaded = getattr(self.backend, "active_model", None)
-        main_status = "loaded" if loaded else "idle (loads on demand)"
-        return format_diagnostics_report(
-            backend_mode=str(self.backend_mode),
-            main_model=main,
-            main_status=main_status,
-            subagent_model=sub,
-            subagent_status=f"mode={sub_mode}",
-            events=self.debug_log.events(),
-        )
-
     def close(self) -> None:
         """Cleanly unload any active local model process (e.g. llama-server)."""
+        try:
+            self.agent.stop_idle_watcher()
+        except Exception:
+            pass
         p = getattr(self.agent, "_persistent", None)
         if p is not None:
             with p.lock:
@@ -1663,11 +1604,6 @@ class AtlasViewModel:
         self.settings = load_ui_settings(self.layout)
         with self.agent.model_change_guard():
             self.agent.apply_subagent_model()
-        record_debug_event(
-            self.debug_log,
-            "model_switch",
-            f"subagent -> {_model_basename(self.settings.subagent_model_path) or 'auto-discovered 0.5B'}",
-        )
         return self.settings.subagent_model_path
 
     def set_subagent_mode(self, mode: str) -> str:
@@ -1847,6 +1783,7 @@ class AtlasViewModel:
             robot_state=self.robot_state,
             tool_calls=len(getattr(res, "tool_calls", None) or []),
             subagent=sub_task is not None,
+            action=str(getattr(res, "action", "") or ""),
         )
 
 
@@ -1879,17 +1816,24 @@ def apply_titlebar_theme(window: Any, dark: bool) -> bool:
     return False
 
 
-def apply_window_icon(window: Any, keep_refs: list[object]) -> None:
+def apply_window_icon(window: Any, keep_refs: list[object], *, is_root: bool = False) -> None:
     """Give a window the ATLAS robot icon instead of the default Tk feather."""
+    if sys.platform.startswith("win"):
+        try:
+            if WINDOW_ICON_ICO.is_file():
+                if is_root:
+                    window.iconbitmap(default=str(WINDOW_ICON_ICO))
+                else:
+                    window.iconbitmap(str(WINDOW_ICON_ICO))
+        except Exception:
+            pass
     try:
-        ico_path = DEFAULT_ICON_PATH if DEFAULT_ICON_PATH.is_file() else ensure_robot_ico(PIXEL_ROBOT_GRID)
-        if sys.platform.startswith("win"):
-            window.iconbitmap(str(ico_path))
-        else:
-            png_b64 = base64.b64encode(render_robot_icon_png(64, grid=PIXEL_ROBOT_GRID)).decode("ascii")
-            photo = window.tk.call and __import__("tkinter").PhotoImage(data=png_b64, master=window)
+        if WINDOW_ICON_PNG.is_file():
+            import tkinter as tk
+
+            photo = tk.PhotoImage(file=str(WINDOW_ICON_PNG), master=window)
             keep_refs.append(photo)
-            window.iconphoto(False, photo)
+            window.iconphoto(is_root, photo)
     except Exception:
         pass
 
@@ -1910,11 +1854,15 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
     if sys.platform.startswith("win"):
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SPAWN.ATLAS.Agent")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SPAWN.ATLAS")
         except Exception:
             pass
 
     root = tk.Tk()
+    if sys.platform.startswith("linux"):
+        from .chat_bubbles import install_linux_font_fallback
+
+        install_linux_font_fallback(tk, root)
     root.title(f"ATLAS v{__version__}: Offline Local Agent")
     root.geometry("880x600")
     root.configure(bg=THEME["bg_obsidian"])
@@ -1922,17 +1870,7 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
 
     # Apply multi-res 8-bit square robot taskbar & window icon
     icon_photo_ref: list[object] = []
-    try:
-        ico_path = DEFAULT_ICON_PATH if DEFAULT_ICON_PATH.is_file() else ensure_robot_ico(PIXEL_ROBOT_GRID)
-        if sys.platform.startswith("win"):
-            root.iconbitmap(str(ico_path))
-        else:
-            png_b64 = base64.b64encode(render_robot_icon_png(64, grid=PIXEL_ROBOT_GRID)).decode("ascii")
-            photo = tk.PhotoImage(data=png_b64)
-            icon_photo_ref.append(photo)
-            root.iconphoto(True, photo)
-    except Exception:
-        pass
+    apply_window_icon(root, icon_photo_ref, is_root=True)
 
     header = tk.Frame(root, bg=THEME["surface_gunmetal"], height=44)
     header.pack(fill=tk.X, side=tk.TOP)
@@ -2006,11 +1944,23 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
             phase_label.configure(text="")
 
     def refresh_mode_pill() -> None:
+        unloaded = False
+        try:
+            unloaded = bool(vm.agent.model_unloaded_for_idle())
+        except Exception:
+            unloaded = False
         mode_pill.configure(
-            text=vm.backend_mode,
-            bg=THEME["accent_red"] if vm.is_live else THEME["surface_elevated"],
-            fg=THEME["text_silver"] if vm.is_live else THEME["text_muted"],
+            text=(f"{vm.backend_mode} · UNLOADED" if unloaded else vm.backend_mode),
+            bg=THEME["accent_red"] if vm.is_live and not unloaded else THEME["surface_elevated"],
+            fg=THEME["text_silver"] if vm.is_live and not unloaded else THEME["text_muted"],
         )
+
+    def _poll_idle_pill() -> None:
+        try:
+            refresh_mode_pill()
+            root.after(1000, _poll_idle_pill)
+        except Exception:
+            pass
 
     def import_library_files() -> None:
         selected = filedialog.askopenfilenames(
@@ -2624,51 +2574,8 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
             relief=tk.FLAT, font=("Consolas", 9, "bold"), padx=12, pady=3,
         ).pack(side=tk.RIGHT)
 
-        # Section: dev / debug console (read-only, secret-scrubbed diagnostics)
-        debug_frame = section("DEBUG CONSOLE")
-        debug_box = tk.Text(
-            debug_frame, height=9, bg=THEME["bg_obsidian"], fg=THEME["text_silver"],
-            insertbackground=THEME["accent_crimson"], font=("Consolas", 8), relief=tk.FLAT, wrap=tk.WORD,
-            highlightthickness=1, highlightbackground=THEME["border_subtle"], highlightcolor=THEME["accent_crimson"],
-        )
-        debug_box.pack(fill=tk.X, padx=8, pady=(8, 4))
-        debug_row = tk.Frame(debug_frame, bg=THEME["surface_gunmetal"])
-        debug_row.pack(fill=tk.X, padx=8, pady=(0, 8))
-        debug_status = tk.Label(debug_row, text="", bg=THEME["surface_gunmetal"], fg=THEME["text_muted"],
-                                font=("Consolas", 8))
-        debug_status.pack(side=tk.LEFT)
-
-        def refresh_debug_console() -> str:
-            report = vm.diagnostics_report()
-            debug_box.configure(state=tk.NORMAL)
-            debug_box.delete("1.0", tk.END)
-            debug_box.insert("1.0", report)
-            debug_box.configure(state=tk.DISABLED)
-            return report
-
-        def copy_diagnostics() -> None:
-            report = refresh_debug_console()  # already scrubbed by format_diagnostics_report
-            try:
-                root.clipboard_clear()
-                root.clipboard_append(scrub_secrets(report))
-                debug_status.configure(text="Diagnostics copied (secrets scrubbed)")
-            except tk.TclError:
-                debug_status.configure(text="Clipboard unavailable")
-
-        tk.Button(
-            debug_row, text="Copy Diagnostics", command=copy_diagnostics, bg=THEME["accent_red"],
-            fg=THEME["text_silver"], relief=tk.FLAT, font=("Consolas", 8, "bold"), padx=8, pady=3,
-        ).pack(side=tk.RIGHT)
-        tk.Button(
-            debug_row, text="Refresh", command=refresh_debug_console, bg=THEME["surface_elevated"],
-            fg=THEME["text_silver"], relief=tk.FLAT, font=("Consolas", 8), padx=8, pady=3,
-        ).pack(side=tk.RIGHT, padx=(0, 8))
-        refresh_debug_console()
         tk.Frame(body, bg=THEME["bg_obsidian"], height=12).pack()
 
-        settings_hooks["debug_box"] = debug_box
-        settings_hooks["refresh_debug"] = refresh_debug_console
-        settings_hooks["copy_diagnostics"] = copy_diagnostics
         settings_hooks["appearance_pick"] = on_appearance_pick
         bind_wheel_tree(modal)
         modal.update_idletasks()
@@ -2730,6 +2637,7 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
         borderwidth=0,
         highlightthickness=1,
         highlightbackground=THEME["border_subtle"],
+        highlightcolor=THEME["border_subtle"],
     )
     from .tools_drawer import attach_slim_scrollbar
 
@@ -2961,6 +2869,7 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
         choose_folder=lambda title: _filedialog.askdirectory(title=title, parent=root) or "",
         sprite=lambda: str(anim["sprite"]),
         on_close=_tools_closed,
+        model_provider=lambda: vm.backend,
     )
     chat_bubbles.on_open_code = _open_chat_code
 
@@ -3572,7 +3481,26 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
     from .chat_input import create_chat_input
 
     entry = create_chat_input(tk, composer, THEME)
-    entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
+    # One border around the whole composer, aligned with the chat panel above it.
+    composer.configure(
+        bg=THEME["surface_gunmetal"], bd=0, relief=tk.FLAT,
+        highlightthickness=1, highlightbackground=THEME["border_subtle"],
+        highlightcolor=THEME["border_subtle"], padx=0, pady=0,
+    )
+    for button in (plus_btn, send_btn):
+        button.configure(bd=0, highlightthickness=0, pady=0, padx=10)
+    plus_btn.pack_configure(side=tk.LEFT, fill=tk.Y, padx=0, pady=0)
+    send_btn.pack_configure(side=tk.RIGHT, fill=tk.Y, padx=0, pady=0)
+    entry.configure(highlightthickness=0, bd=0, padx=10, pady=8)
+    entry.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=0, pady=0)
+
+    # Keep the scrollbar beside the chat panel only, so the footer uses the same edges.
+    footer.pack_forget()
+    chat_box._slim_bar.pack_forget()
+    chat_box.pack_forget()
+    footer.pack(side=tk.BOTTOM, fill=tk.X, padx=(0, 8), pady=(6, 0))
+    chat_box._slim_bar.pack(side=tk.RIGHT, fill=tk.Y, padx=(2, 0))
+    chat_box.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
     busy = {"running": False}
 
@@ -3964,6 +3892,11 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
         draw_robot(emote, 0)
         append_chat("ATLAS", resp.reply, citations=resp.citations or None)
         refresh_history_sidebar()
+        action = str(getattr(resp, "action", "") or "")
+        if action == "suggestions":
+            suggestion_row.pack(fill=tk.X, side=tk.TOP, pady=(0, 4), before=composer)
+        elif action:
+            root.after_idle(lambda chosen=action: perform_building_action(chosen))
         if emote == "victory":
             _later_state(VICTORY_MS, "victory", "idle")
         elif emote == "shrug":
@@ -4014,9 +3947,63 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
 
         _play(0)
 
+    suggestion_row = tk.Frame(footer, bg=THEME["bg_obsidian"])
+
+    def perform_building_action(action: str) -> None:
+        if anim["closed"] or busy["running"]:
+            return
+        suggestion_row.pack_forget()
+        from . import factory as F
+
+        if action in ("build", "build_agent", "build_software"):
+            set_view("tools")
+            tools.show_tab("BUILD")
+            rid = tools._recipe_id()
+            pristine = not rid or tools.stack == list(F.RECIPES[rid]["bricks"])
+            suggested = {
+                "build_agent": "agent_tools_memory",
+                "build_software": "tkinter_mini_app",
+            }.get(action)
+            if suggested and pristine:
+                tools.recipe_var.set(F.RECIPES[suggested]["name"])
+                tools.recipe_changed()
+            if action == "build_agent":
+                text = "First step: decide what one task your agent should do. Review the bricks, then press BUILD."
+            elif action == "build_software":
+                text = "First step: choose a recipe for your software. Name the project, then press BUILD."
+            else:
+                text = "First step: choose a recipe and name your project, then press BUILD."
+            tools.build_status.configure(text=text)
+        elif action == "explain":
+            set_view("tools")
+            tools.show_tab("CODE")
+            tools.refresh_files()
+            tools.set_picker(True)
+            tools.code_status.configure(text="Choose a file to open, then press EXPLAIN.")
+        elif action == "fix":
+            set_view("chat")
+            entry.focus_set()
+
+    for column, (key, label) in enumerate((
+        ("build", "Start a project"),
+        ("explain", "Explain a file"),
+        ("fix", "Fix an error"),
+    )):
+        suggestion_row.grid_columnconfigure(column, weight=1, uniform="suggestions")
+        tk.Button(
+            suggestion_row, text=label,
+            command=lambda chosen=key: perform_building_action(chosen),
+            bg=THEME["surface_elevated"], fg=THEME["text_silver"],
+            activebackground=THEME["accent_dark_red"], activeforeground=THEME["text_silver"],
+            relief=tk.FLAT, bd=0, highlightthickness=1,
+            highlightbackground=THEME["border_subtle"], highlightcolor=THEME["border_subtle"],
+            font=("Consolas", 8), padx=4, pady=3, cursor="hand2",
+        ).grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 3, 0 if column == 2 else 3))
+
     def send_prompt(_event: Optional[object] = None) -> None:
         if busy["running"]:
             return
+        suggestion_row.pack_forget()
         msg = entry.get().strip()
         attachment = attach_state["attachment"]
         if not msg and attachment is None:
@@ -4071,10 +4058,6 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
                 root.after(0, lambda r=resp: _finish_turn(r, None, msg))
             except Exception as exc:
                 vm.agent.progress_callback = None
-                try:
-                    vm.debug_log.record_error("chat_turn", exc)
-                except Exception:
-                    pass
                 root.after(0, lambda e=str(exc): _finish_turn(None, e, msg))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -4153,6 +4136,7 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
         _configure_mini_tags()
         refresh_mini_chat()
         refresh_mode_pill()
+        root.after(1000, _poll_idle_pill)
         refresh_history_sidebar()
         dark = THEME.get("theme_mode", "dark") == "dark"
         apply_titlebar_theme(root, dark)
@@ -4172,9 +4156,6 @@ def launch_desktop_ui(layout: AtlasLayout, *, force_mock: bool = False) -> int:
                 redraw = settings_hooks.get("redraw_scrollbar")
                 if callable(redraw):
                     redraw()
-                refresh_dbg = settings_hooks.get("refresh_debug")
-                if callable(refresh_dbg):
-                    refresh_dbg()
         except Exception:
             pass
 

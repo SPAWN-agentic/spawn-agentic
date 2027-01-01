@@ -205,7 +205,7 @@ class TestAgentStage1(Stage1TestBase):
         events: list[tuple[str, str]] = []
         agent.progress_callback = lambda k, v: events.append((k, v))
         with mock.patch.object(agent.coding_budgeter, "pack", wraps=agent.coding_budgeter.pack) as coding, \
-             mock.patch.object(agent.budgeter, "pack", wraps=agent.budgeter.pack) as normal:
+             mock.patch.object(agent.grounded_budgeter, "pack", wraps=agent.grounded_budgeter.pack) as normal:  # v1.8 grounded budgeter
             agent.run("write a python script " + "print something " * 200)
             self.assertEqual(coding.call_count, 1)
             self.assertEqual(normal.call_count, 0)
@@ -275,7 +275,9 @@ class TestAgentStage1(Stage1TestBase):
             agent.run("hello")
             agent.run("write a python script")
             agent.run_subagent("say something")
-        systems = [m["content"] for _role, msgs in backend.messages_seen for m in msgs if m["role"] == "system"]
+        # v1.8: local time rides in the latest user turn; the system prompt stays byte-stable.
+        self.assertTrue(all("Local time:" not in m["content"] for _r, msgs in backend.messages_seen for m in msgs if m["role"] == "system"))
+        systems = [msgs[-1]["content"] for _role, msgs in backend.messages_seen]
         self.assertEqual(len(systems), 3)
         for i, minute in enumerate(("21:07", "21:08", "21:09")):
             self.assertEqual(systems[i].count("Local time:"), 1)
@@ -294,7 +296,7 @@ class TestAgentStage1(Stage1TestBase):
                 self.assertEqual(result.reply, identity_faq_reply(q))
                 self.assertTrue(result.reply)
         self.assertEqual(agent.run("what are you").reply, ATLAS_IDENTITY)
-        self.assertIn("1.7.0", agent.run("what version").reply)
+        self.assertIn("1.8.2", agent.run("what version").reply)
         self.assertEqual(backend.events, [])
         self.assertEqual(backend.messages_seen, [])
         self.assertTrue(is_casual_prompt("Who are you?"))
@@ -346,7 +348,7 @@ class TestDesktopStreaming(unittest.TestCase):
                             entries = [w for w in widgets if getattr(w, "is_chat_input", False) and w.winfo_ismapped()]
                             for e in entries:
                                 if e.bind("<Return>"):
-                                    e.insert(0, "hello")
+                                    e.insert(0, "write a python script")  # v1.8.1: "hello" now gets the canned coding steer
                                     send = next(w for w in widgets if isinstance(w, tk.Button) and w.cget("text") == "↑")
                                     send.invoke()
                                     state["sent"] = True

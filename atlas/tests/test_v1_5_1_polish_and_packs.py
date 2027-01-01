@@ -1,4 +1,4 @@
-"""Tests for ATLAS v1.5.1: Settings/UX polish, debug console, and 4 MIT starter knowledge packs."""
+"""Tests for ATLAS v1.5.1: Settings/UX polish and 4 MIT starter knowledge packs."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ ATLAS_ROOT = ROOT / "atlas"
 PACKS_STARTER = ROOT / "packs-starter"
 sys.path.insert(0, str(ATLAS_ROOT / "shell"))
 
-from atlas_core.agent import DEBUG_EVENT_CAP, AgentLoop, DebugEventLog  # noqa: E402
+from atlas_core.agent import AgentLoop  # noqa: E402
 from atlas_core.brain import MockBackend  # noqa: E402
 from atlas_core.gates import scan_secrets  # noqa: E402
 from atlas_core.library import LibraryStore  # noqa: E402
@@ -28,7 +28,6 @@ from atlas_core.ui import (  # noqa: E402
     SETTINGS_MODAL_WIDTH,
     AtlasViewModel,
     confirm_language_on_close,
-    format_diagnostics_report,
     needs_language_picker,
     scrollbar_thumb_geometry,
     wheel_scroll_units,
@@ -158,116 +157,21 @@ class TestSettingsPolish(unittest.TestCase):
         self.assertIn("if needs_language_picker(load_ui_settings(layout)):", src)
 
 
-class TestDebugConsole(unittest.TestCase):
-    def test_ring_buffer_caps_at_40(self) -> None:
-        log = DebugEventLog()
-        for i in range(55):
-            log.record("tool", f"calc #{i} status=ok")
-        events = log.events()
-        self.assertEqual(DEBUG_EVENT_CAP, 40)
-        self.assertEqual(len(events), 40)
-        self.assertIn("#15", events[0].detail)
-        self.assertIn("#54", events[-1].detail)
+class TestDebugConsoleRemoved(unittest.TestCase):
+    """The Settings debug console and its backend hooks are not part of the public build."""
 
-    def test_retrieval_gate_events_casual_skip_and_library_hits(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            layout = _layout(td)
-            lib = LibraryStore(layout)
-            for p in sorted(PACKS_STARTER.glob("*.apack")):
-                install_pack(p, lib)
-            agent = AgentLoop(layout, backend=MockBackend(layout), library=lib)
-            agent.run("whats up")
-            details = [e.detail for e in agent.debug_log.events() if e.kind == "retrieval"]
-            self.assertEqual(details[-1], "casual_skip")
-            agent.run("what does yak shaving mean")
-            details = [e.detail for e in agent.debug_log.events() if e.kind == "retrieval"]
-            self.assertRegex(details[-1], r"^library_hits=[1-9]\d*$")
-
-    def test_tool_calls_model_switches_and_errors_recorded(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            layout = _layout(td)
-            vm = AtlasViewModel(layout, force_mock=True)
-            agent = vm.agent
-            agent.execute_tool("calc", {"expression": "2+2"})
-            # execute_tool itself is not hooked; the loop records tool results. Record via loop:
-            res = agent.run('please compute {"tool": "calc", "args": {"expression": "2+2"}}')
-            self.assertIsNotNone(res)
-            models = layout.brain_models_dir
-            a = models / "Qwen2.5-1.5B-Instruct.Q4_K_M.gguf"
-            b = models / "Qwen2.5-0.5B-Instruct.Q4_K_M.gguf"
-            a.write_bytes(b"GGUF")
-            b.write_bytes(b"GGUF")
-            vm.switch_model(str(a))
-            vm.set_subagent_model(str(b))
-            try:
-                raise ValueError("boom api_key=abcdef1234567890")
-            except ValueError as exc:
-                agent.debug_log.record_error("unit", exc)
-            kinds = [e.kind for e in agent.debug_log.events()]
-            self.assertIn("model_switch", kinds)
-            switches = [e.detail for e in agent.debug_log.events() if e.kind == "model_switch"]
-            self.assertTrue(any("1.5B" in d for d in switches), switches)
-            self.assertTrue(any("subagent -> " in d and "0.5B" in d for d in switches), switches)
-            errors = [e.detail for e in agent.debug_log.events() if e.kind == "error"]
-            self.assertTrue(any("ValueError: boom" in d for d in errors), errors)
-            report = vm.diagnostics_report()
-            self.assertNotIn("abcdef1234567890", report)
-            vm.close()
-
-    def test_tool_event_recorded_by_agent_loop(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            layout = _layout(td)
-            agent = AgentLoop(layout, backend=MockBackend(layout))
-
-            calls = {"n": 0}
-            original = agent.backend.chat
-
-            def fake_chat(model, messages, **kwargs):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    return '{"tool": "calc", "args": {"expression": "6*7"}}'
-                return "The answer is 42."
-
-            agent.backend.chat = fake_chat  # type: ignore[method-assign]
-            try:
-                agent.run("calculate 6*7 using the calc tool please")
-            finally:
-                agent.backend.chat = original  # type: ignore[method-assign]
-            tools = [e.detail for e in agent.debug_log.events() if e.kind == "tool"]
-            self.assertTrue(any(d.startswith("calc status=") for d in tools), tools)
-
-    def test_format_diagnostics_report_scrubs_secrets(self) -> None:
-        fake_key = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
-        fake_gh = "ghp_" + "a" * 36
-        log = DebugEventLog()
-        log.record("retrieval", "casual_skip")
-        log.record("tool", f"calc status=failed error={fake_key}")
-        log.record("model_switch", f"main -> token {fake_gh}")
-        report = format_diagnostics_report(
-            backend_mode="MOCK",
-            main_model="Qwen2.5-1.5B-Instruct.Q4_K_M.gguf",
-            main_status="idle (loads on demand)",
-            subagent_model="Qwen2.5-0.5B-Instruct.Q4_K_M.gguf",
-            subagent_status="mode=on_command",
-            events=log.events(),
+    def test_debug_console_absent_from_ui_and_backend(self) -> None:
+        core = ATLAS_ROOT / "shell" / "atlas_core"
+        banned = (
+            "DEBUG CONSOLE", "Copy Diagnostics", "debug_log", "DebugEventLog", "DebugEvent",
+            "record_debug_event", "diagnostics_report", "format_diagnostics_report", "refresh_debug",
         )
-        self.assertNotIn(fake_key, report)
-        self.assertNotIn(fake_gh, report)
-        self.assertIn("[REDACTED:", report)
-        self.assertEqual(scan_secrets(report), [])
-        self.assertIn("Backend mode: MOCK", report)
-        self.assertIn("1.5B", report)
-        self.assertIn("0.5B", report)
-        self.assertIn("casual_skip", report)
-        self.assertLess(report.index("casual_skip"), report.index("calc status=failed"))
-
-    def test_debug_console_widgets_present(self) -> None:
-        src = UI_PATH.read_text(encoding="utf-8")
-        self.assertIn('section("DEBUG CONSOLE")', src)
-        self.assertIn('text="Copy Diagnostics"', src)
-        self.assertIn('text="Refresh"', src)
-        self.assertIn("root.clipboard_clear()", src)
-        self.assertIn("root.clipboard_append(", src)
+        for name in ("ui.py", "agent.py", "subagent_router.py"):
+            src = (core / name).read_text(encoding="utf-8")
+            for token in banned:
+                self.assertNotIn(token, src, f"{token} still present in {name}")
+        self.assertFalse(hasattr(AtlasViewModel, "diagnostics_report"))
+        self.assertFalse(hasattr(AtlasViewModel, "debug_log"))
 
 
 class TestMainBrainDropdown(unittest.TestCase):

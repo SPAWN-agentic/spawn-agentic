@@ -1,16 +1,24 @@
-"""Amber BIOS colors for the dashboard. Tk and the browser stylesheet both use these.
+"""Terminal-green colors for the dashboard. Tk and the browser stylesheet both use these.
 
-Five colors only. Red is reserved for a real failure, an armed switch, or an
-active lockdown. Disarmed and dry-run stay amber.
+Yellow is reserved for warnings. Red is reserved for a real failure, an armed
+switch, or an active lockdown.
 """
 
 from __future__ import annotations
 
-BG = "#0A0700"
-AMBER = "#FFB000"
-DIM = "#B37A00"
-FAINT = "#5C3F00"
-RED = "#C8102E"
+BG = "#040A06"
+ACCENT = "#7DFD9E"
+# Compatibility alias for existing dashboard imports.
+AMBER = ACCENT
+DIM = "#55CC75"
+FAINT = "#245C34"
+LIGHT = "#B5FFC8"
+HOVER_BG = "#0E2E18"
+PRESSED = "#5FE383"
+PRESSED_BG = "#154522"
+DISABLED = "#376F47"
+WARNING = "#FFD166"
+RED = "#FF6B6B"
 
 # Names the window and the stylesheet already use. They point at the palette.
 TEXT = AMBER
@@ -71,10 +79,22 @@ button {{
   padding: 0.35rem 0.75rem;
 }}
 button:hover, button:focus {{
-  color: {AMBER};
-  border-color: {AMBER};
+  color: {LIGHT};
+  background: {HOVER_BG};
+  border-color: {LIGHT};
   outline: 1px solid {FAINT};
 }}
+button:active {{
+  color: {PRESSED};
+  background: {PRESSED_BG};
+  border-color: {PRESSED};
+}}
+button:disabled {{
+  color: {DISABLED};
+  background: {BG};
+  border-color: {FAINT};
+}}
+.warning {{ color: {WARNING}; }}
 input[type="password"] {{
   font: inherit;
   color: {AMBER};

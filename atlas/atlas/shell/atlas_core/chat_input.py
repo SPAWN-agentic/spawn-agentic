@@ -6,18 +6,19 @@ from typing import Any, Callable
 
 def create_chat_input(tk: Any, parent: Any, theme: dict[str, str]) -> Any:
     from tkinter import font as tkfont
-    from .chat_bubbles import wrap_words
+    from .chat_bubbles import chat_font, wrap_words
 
     class ChatInput(tk.Text):
         is_chat_input = True
 
         def __init__(self) -> None:
+            chosen_font = chat_font(parent, 10)
             super().__init__(
                 parent,
                 bg=theme["surface_gunmetal"],
                 fg=theme["text_silver"],
                 insertbackground=theme["accent_crimson"],
-                font=("Consolas", 10),
+                font=chosen_font,
                 relief=tk.FLAT,
                 bd=0,
                 highlightthickness=1,
@@ -26,13 +27,13 @@ def create_chat_input(tk: Any, parent: Any, theme: dict[str, str]) -> Any:
                 wrap=tk.WORD,
                 width=20,
                 height=1,
-                padx=5,
-                pady=6,
+                padx=10,
+                pady=8,
                 spacing1=0,
                 spacing2=0,
                 spacing3=0,
             )
-            self._font = tkfont.Font(root=self, font=("Consolas", 10))
+            self._font = tkfont.Font(root=self, font=chosen_font)
             self._width = 0
             # Keep the small Entry-style interface used by the existing composer actions.
             self.bind("<<Modified>>", self._modified)

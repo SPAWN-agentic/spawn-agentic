@@ -368,7 +368,7 @@ def test_webview2_check_reads_files_and_does_not_require_windows(tmp_path):
 
 
 def test_taskbar_id_is_skipped_off_windows():
-    assert APP_ID == "WRAITH.Dashboard"
+    assert APP_ID == "SPAWN.WRAITH.Dashboard"
     if sys.platform != "win32":
         assert set_app_user_model_id() is False
     assert icon_path().is_file()

@@ -108,11 +108,8 @@ class PersistentSubagent:
             if generation == self.generation and self.retained:
                 try:
                     self.release()
-                except Exception as exc:
-                    try:
-                        self.agent.debug_log.record_error("subagent_idle_unload", exc)
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
 
     def release(self) -> None:
         """Unload the retained helper and verify exit. Never unload the main brain."""

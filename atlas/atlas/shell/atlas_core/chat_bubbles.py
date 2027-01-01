@@ -10,6 +10,53 @@ PAD_X = 10
 PAD_Y = 5
 
 
+_font_families: dict[str, str] = {}
+
+
+def chat_font(root: Any, size: int = 10, *style: str) -> tuple[Any, ...]:
+    """Use Consolas on Windows; on Linux choose a stable monospace font if it is missing."""
+    import sys
+    if not sys.platform.startswith("linux"):
+        return ("Consolas", size, *style)
+    from tkinter import font as tkfont
+
+    # Font availability is constant for a process; avoid enumerating fonts for every bubble.
+    family = _font_families.get("chat")
+    if family is None:
+        families = set(tkfont.families(root=root))
+        family = "Consolas"
+        if family not in families:
+            family = next((f for f in ("Liberation Mono", "DejaVu Sans Mono", "Source Code Pro", "Courier New")
+                           if f in families), "Consolas")
+        _font_families["chat"] = family
+    return (family, size, *style)
+
+
+def install_linux_font_fallback(tk: Any, root: Any) -> None:
+    """Keep all Linux desktop widgets consistent with the chat's fallback font."""
+    family = chat_font(root)[0]
+    if family == "Consolas" or getattr(tk.Misc._options, "_atlas_font_fallback", False):
+        return
+    original = tk.Misc._options
+
+    def options(self: Any, cnf: Any, kw: Any = None) -> Any:
+        result = original(self, cnf, kw)
+        if cnf is None and not kw:
+            return result
+        changed = None
+        for i in range(0, len(result), 2):
+            if result[i] == "-font":
+                value = result[i + 1]
+                if isinstance(value, str) and (value == "Consolas" or value.startswith("Consolas ")):
+                    if changed is None:
+                        changed = list(result)
+                    changed[i + 1] = "{" + family + "}" + value[len("Consolas"):]
+        return tuple(changed) if changed is not None else result
+
+    options._atlas_font_fallback = True  # type: ignore[attr-defined]
+    tk.Misc._options = options
+
+
 def wrap_words(text: str, measure: Callable[[str], int], limit: int) -> list[str]:
     """Wrap at spaces, preserving paragraphs and indentation. Only an overlong single word is split."""
     lines: list[str] = []
@@ -42,8 +89,13 @@ class ChatBubbles:
         self.tk = tk
         self.chat = chat
         self.theme = theme
-        self.font = tkfont.Font(root=chat, font=BODY_FONT)
+        self.body_font = chat_font(chat, BODY_FONT[1])
+        self.header_font = chat_font(chat, 8, "bold")
+        self.font = tkfont.Font(root=chat, font=self.body_font)
         self.char_width = max(1, self.font.measure("0"))
+        # cache pixel widths and laid-out lines so restoring history does not re-measure every bubble.
+        self._measure_cache: dict[str, int] = {}
+        self._layout_cache: dict[tuple[str, int, int], tuple[int, list[str]]] = {}
         self.items: list[dict[str, Any]] = []
         self.on_open_code = None  # set by the UI: open a chat code block in the editor
         self.width = 0
@@ -86,12 +138,12 @@ class ChatBubbles:
         chat = self.chat
         user = who == "YOU"
         frame = tk.Frame(chat, bd=0, highlightthickness=0)
-        header = tk.Label(frame, text=label, font=("Consolas", 8, "bold"), bd=0, padx=0, pady=0,
+        header = tk.Label(frame, text=label, font=self.header_font, bd=0, padx=0, pady=0,
                           highlightthickness=0)
         header.pack(anchor="e" if user else "w", pady=(0, 2))
         bubble = tk.Frame(frame, bd=0, relief="flat", highlightthickness=0)
         bubble.pack(anchor="e" if user else "w")
-        body = tk.Text(bubble, font=BODY_FONT, width=1, height=1, wrap="word", bd=0, relief="flat",
+        body = tk.Text(bubble, font=self.body_font, width=1, height=1, wrap="word", bd=0, relief="flat",
                        highlightthickness=0, padx=PAD_X, pady=PAD_Y, cursor="xterm", takefocus=0,
                        spacing1=0, spacing2=0, spacing3=0)
         body.configure(state="disabled")
@@ -177,7 +229,7 @@ class ChatBubbles:
             label = "Open in editor" + (f" ({language_name(lang)})" if lang else "")
             if len(fences) > 1:
                 label += f" #{i + 1}"
-            btn = tk.Label(row, text=label, font=("Consolas", 8, "underline"), bd=0, padx=2, pady=0,
+            btn = tk.Label(row, text=label, font=chat_font(self.chat, 8, "underline"), bd=0, padx=2, pady=0,
                            cursor="hand2", bg=t.get("bg_obsidian", "#000000"), fg=t.get("accent_crimson", "#d33"))
             btn.pack(side=tk.LEFT, padx=(0, 6))
             btn.bind("<Button-1>", lambda _e, f=fence: self.on_open_code(f["code"], f["language"]))
@@ -190,8 +242,21 @@ class ChatBubbles:
 
     def _layout(self, item: dict[str, Any], force: bool = False) -> None:
         cap, available = self.limits()
-        measure = self.font.measure
+        measure = self._measure
         text = str(item["text"])
+        key = (text, cap, available)
+        cached = self._layout_cache.get(key)
+        if cached is not None and not force:
+            chars, lines = cached
+            body = item["body"]
+            body.configure(width=chars, height=max(1, len(lines)))
+            if lines != item["lines"]:
+                body.configure(state="normal")
+                body.delete("1.0", "end")
+                body.insert("1.0", "\n".join(lines))
+                body.configure(state="disabled")
+                item["lines"] = lines
+            return
         # Allow a single long word to widen the bubble rather than splitting that word.
         longest = max((measure(w) for w in text.expandtabs(4).split()), default=0)
         inner_cap = cap - 2 * PAD_X
@@ -212,6 +277,18 @@ class ChatBubbles:
                 body.insert("1.0", "\n".join(lines))
                 body.configure(state="disabled")
             item["lines"] = lines
+        if len(self._layout_cache) > 512:
+            self._layout_cache.clear()
+        self._layout_cache[key] = (chars, list(lines))
+
+    def _measure(self, text: str) -> int:
+        hit = self._measure_cache.get(text)
+        if hit is None:
+            hit = int(self.font.measure(text))
+            if len(self._measure_cache) > 4096:
+                self._measure_cache.clear()
+            self._measure_cache[text] = hit
+        return hit
 
     def _color(self, item: dict[str, Any]) -> None:
         t = self.theme

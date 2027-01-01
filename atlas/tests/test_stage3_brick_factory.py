@@ -61,9 +61,14 @@ class BuilderTests(unittest.TestCase):
                 self.assertIn("standard library", (project / "REQUIREMENTS.txt").read_text())
 
     def test_incompatible_stack_is_refused(self):
-        result = self.builder.build("bad", ["agent_skeleton"])
+        result = self.builder.build("bad", ["agent_skeleton"], auto_resolve=False)
         self.assertFalse(result["ok"])
         self.assertFalse((self.builder.workspace / "builds" / "bad").exists())
+        # v1.8: by default the factory auto-adds the bricks that provide the missing slots.
+        resolved = F.resolve_chain(["agent_skeleton"])
+        self.assertTrue(resolved["ok"])
+        self.assertIn("llama_client", resolved["bricks"])
+        self.assertIn("tool_registry", resolved["bricks"])
 
     def test_refuses_paths_outside_workspace(self):
         for name in ("../escape", "..", "/tmp/escape"):

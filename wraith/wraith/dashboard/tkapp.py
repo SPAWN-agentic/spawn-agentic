@@ -6,6 +6,7 @@ the page uses. Closing the window does not stop the monitor.
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -27,13 +28,18 @@ from wraith.dashboard.theme import (
     AMBER,
     BG,
     DIM,
+    DISABLED,
     FAINT,
+    HOVER_BG,
+    LIGHT,
+    PRESSED,
+    PRESSED_BG,
     RED,
     REFRESH_MS,
+    WARNING,
     choose_family,
 )
 from wraith.dashboard.view import collect_view
-from wraith.dashboard.window import icon_path, set_app_user_model_id
 from wraith.errors import WraithError
 from wraith.monitor.autostart import autostart_enabled
 from wraith.monitor.loop import stop_running_monitor
@@ -230,14 +236,41 @@ class DashboardActions:
         return
 
 
+_ICON_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def _set_window_icons(root, tk) -> None:
+    ico = _ICON_DIR / "wraith-python-green.ico"
+    png = _ICON_DIR / "wraith-python-green.png"
+    if sys.platform == "win32":
+        try:
+            if ico.is_file():
+                root.iconbitmap(default=str(ico))
+        except Exception:
+            pass
+    try:
+        if png.is_file():
+            image = tk.PhotoImage(master=root, file=str(png))
+            root.iconphoto(True, image)
+            root._wraith_icon_image = image  # Keep the image alive for Tk.
+    except Exception:
+        pass
+
+
 def run_tk(home: Path) -> None:
     """Open the Tk window. A missing display raises WraithError and stops nothing."""
-    set_app_user_model_id()
     try:
         import tkinter as tk
         from tkinter import ttk
     except ImportError as exc:
         raise WraithError("Tkinter is not available. Nothing was opened.") from exc
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SPAWN.WRAITH.Dashboard")
+        except Exception:
+            pass
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -274,12 +307,7 @@ class _Window:
             root.minsize(820, 520)
         except Exception:
             pass
-        icon = icon_path()
-        if icon.is_file():
-            try:
-                root.iconbitmap(default=str(icon))
-            except tk.TclError:
-                pass
+        _set_window_icons(root, tk)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self._build()
         self._refresh()
@@ -374,8 +402,8 @@ class _Window:
         )
         style.map(
             "TNotebook.Tab",
-            background=[("selected", BG), ("active", BG), ("pressed", BG), ("focus", BG)],
-            foreground=[("selected", AMBER), ("active", AMBER), ("pressed", AMBER), ("focus", AMBER)],
+            background=[("selected", BG), ("active", HOVER_BG), ("pressed", PRESSED_BG), ("focus", BG)],
+            foreground=[("disabled", DISABLED), ("selected", AMBER), ("active", LIGHT), ("pressed", PRESSED), ("focus", AMBER)],
             bordercolor=[("selected", AMBER), ("active", FAINT), ("focus", AMBER)],
         )
 
@@ -750,7 +778,7 @@ class _Window:
         self.guard_on = tk.BooleanVar(value=False)  # clipboard guard is OFF by default
         self.guard_check = tk.Checkbutton(
             parent, text="CLIPBOARD GUARD", variable=self.guard_on, command=self._toggle_guard,
-            bg=BG, fg=DIM, selectcolor=BG, activebackground=BG, activeforeground=AMBER,
+            bg=BG, fg=DIM, selectcolor=BG, activebackground=HOVER_BG, activeforeground=LIGHT, disabledforeground=DISABLED,
             font=self._font(9),
         )
         self.guard_check.pack(side="left", padx=(12, 0))
@@ -815,12 +843,12 @@ class _Window:
             command=command,
             bg=BG,
             fg=AMBER,
-            activebackground=BG,
-            activeforeground=AMBER,
+            activebackground=PRESSED_BG,
+            activeforeground=PRESSED,
             highlightbackground=AMBER,
-            highlightcolor=AMBER,
+            highlightcolor=LIGHT,
             highlightthickness=1,
-            disabledforeground=FAINT,
+            disabledforeground=DISABLED,
             relief="flat",
             bd=0,
             font=self._font(10),
@@ -866,8 +894,8 @@ class _Window:
         )
         style.map(
             "Treeview.Heading",
-            background=[("active", BG), ("pressed", FAINT)],
-            foreground=[("active", AMBER), ("pressed", AMBER)],
+            background=[("active", HOVER_BG), ("pressed", PRESSED_BG)],
+            foreground=[("active", LIGHT), ("pressed", PRESSED)],
         )
         style.configure(
             "TNotebook",
@@ -891,14 +919,15 @@ class _Window:
             "TNotebook.Tab",
             background=[
                 ("selected", BG),
-                ("active", BG),
-                ("pressed", BG),
+                ("active", HOVER_BG),
+                ("pressed", PRESSED_BG),
                 ("focus", BG),
             ],
             foreground=[
+                ("disabled", DISABLED),
                 ("selected", AMBER),
-                ("active", AMBER),
-                ("pressed", AMBER),
+                ("active", LIGHT),
+                ("pressed", PRESSED),
                 ("focus", AMBER),
             ],
             bordercolor=[("selected", AMBER), ("active", FAINT), ("focus", AMBER)],
@@ -920,8 +949,8 @@ class _Window:
             )
             style.map(
                 name,
-                background=[("active", DIM), ("pressed", DIM), ("!active", FAINT)],
-                arrowcolor=[("active", AMBER), ("pressed", AMBER)],
+                background=[("disabled", FAINT), ("active", DIM), ("pressed", PRESSED_BG), ("!active", FAINT)],
+                arrowcolor=[("disabled", DISABLED), ("active", BG), ("pressed", PRESSED)],
             )
         tree.tag_configure("alert", foreground=RED)
         tree.tag_configure("ok", foreground=AMBER)
@@ -1004,7 +1033,7 @@ class _Window:
             summary = f"Findings: {len(findings)} recorded, {len(open_findings)} open."
             if titles:
                 summary += "\n" + "\n".join("  " + t for t in titles)
-        self.findings_label.configure(text=summary, fg=AMBER if open_findings else DIM)
+        self.findings_label.configure(text=summary, fg=WARNING if open_findings else DIM)
         self._update_top_status(view)
         defense = view.get("defense") or {"state": "disarmed", "label": "DISARMED"}
         colors = {"disarmed": AMBER, "dryrun": AMBER, "armed": RED}

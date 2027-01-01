@@ -11,8 +11,8 @@
         {
           "id": "qwen2.5-1.5b-instruct",
           "name": "Qwen2.5-1.5B-Instruct",
-          "quantization": "Q4_K_M",
-          "filename": "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+          "quantization": "Q4_0",
+          "filename": "Qwen2.5-1.5B-Instruct-Q4_0.gguf",
           "estimated_ram_mb": 1450,
           "strengths": [
             "general_reasoning",
@@ -24,8 +24,8 @@
         {
           "id": "qwen2.5-coder-1.5b",
           "name": "Qwen2.5-Coder-1.5B-Instruct",
-          "quantization": "Q4_K_M",
-          "filename": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+          "quantization": "Q4_0",
+          "filename": "Qwen2.5-Coder-1.5B-Instruct-Q4_0.gguf",
           "estimated_ram_mb": 1450,
           "strengths": [
             "code_review",
@@ -42,8 +42,8 @@
       "model": {
         "id": "qwen2.5-coder-0.5b",
         "name": "Qwen2.5-Coder-0.5B-Instruct",
-        "quantization": "Q4_K_M",
-        "filename": "Qwen2.5-Coder-0.5B-Instruct-Q4_K_M.gguf",
+        "quantization": "Q4_0",
+        "filename": "Qwen2.5-Coder-0.5B-Instruct-Q4_0.gguf",
         "estimated_ram_mb": 580,
         "strengths": [
           "boilerplate_generation",
