@@ -9,6 +9,18 @@ C:\SPAWN>
 
 Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent teams.
 
+## Models
+
+Every SPAWN app here runs a small language model locally, no model ships in this repo, and you need at least a 0.5B model as the baseline.
+
+| App | Baseline (required) | Optional upgrade | Where it goes |
+|---|---|---|---|
+| ATLAS | [Qwen2.5-Coder-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF) GGUF, Q4_0 preferred, Q4_K_M also works | [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) GGUF | `atlas/brain/models/` |
+| WRAITH (Python) | [Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) GGUF, Q4_K_M. The installer can download it and verify its SHA-256. | [Qwen2.5-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) GGUF | `<data dir>/ai/models/` |
+| WRAITH (Rust) | Qwen2.5-0.5B-Instruct GGUF, the same 0.5B Instruct baseline |  | `%USERPROFILE%\.wraith\ai\models\` |
+
+Qwen2.5 models are released under Apache 2.0 by the Qwen team, and each app's README has full setup.
+
 ## Skills
 
 | Skill | What it does |
