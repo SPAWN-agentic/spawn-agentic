@@ -53,6 +53,8 @@ for the 0.5B model. If only a 0.5B model is installed, ATLAS runs it live
 
 ## Model setup
 
+One-click setup from the repository root: Windows, double-click `tools/get-models.bat`; Mac/Linux, `./tools/get-models.sh --app atlas`.
+
 1. Put the `.gguf` file or files in `atlas/brain/models/`.
 2. Put `llama-server` in `atlas/brain/bin/<os>/` (`win`, `mac` or `linux`), or anywhere on your PATH.
 3. Launch ATLAS. It finds the models automatically, or you can pick one in Settings.
