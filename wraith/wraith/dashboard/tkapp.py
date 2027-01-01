@@ -6,6 +6,7 @@ the page uses. Closing the window does not stop the monitor.
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -33,7 +34,6 @@ from wraith.dashboard.theme import (
     choose_family,
 )
 from wraith.dashboard.view import collect_view
-from wraith.dashboard.window import icon_path, set_app_user_model_id
 from wraith.errors import WraithError
 from wraith.monitor.autostart import autostart_enabled
 from wraith.monitor.loop import stop_running_monitor
@@ -230,14 +230,41 @@ class DashboardActions:
         return
 
 
+_ICON_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def _set_window_icons(root, tk) -> None:
+    ico = _ICON_DIR / "wraith-python-green.ico"
+    png = _ICON_DIR / "wraith-python-green.png"
+    if sys.platform == "win32":
+        try:
+            if ico.is_file():
+                root.iconbitmap(default=str(ico))
+        except Exception:
+            pass
+    try:
+        if png.is_file():
+            image = tk.PhotoImage(master=root, file=str(png))
+            root.iconphoto(True, image)
+            root._wraith_icon_image = image  # Keep the image alive for Tk.
+    except Exception:
+        pass
+
+
 def run_tk(home: Path) -> None:
     """Open the Tk window. A missing display raises WraithError and stops nothing."""
-    set_app_user_model_id()
     try:
         import tkinter as tk
         from tkinter import ttk
     except ImportError as exc:
         raise WraithError("Tkinter is not available. Nothing was opened.") from exc
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SPAWN.WRAITH.Dashboard")
+        except Exception:
+            pass
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -274,12 +301,7 @@ class _Window:
             root.minsize(820, 520)
         except Exception:
             pass
-        icon = icon_path()
-        if icon.is_file():
-            try:
-                root.iconbitmap(default=str(icon))
-            except tk.TclError:
-                pass
+        _set_window_icons(root, tk)
         root.protocol("WM_DELETE_WINDOW", self._close)
         self._build()
         self._refresh()
