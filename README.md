@@ -31,6 +31,8 @@ Open-source skills from SPAWN|agentic, which designs and sets up custom AI agent
 
 [wraith/](wraith/) holds WRAITH V3.1.1 (CAT Harness), a private, local security monitor for one owner's own computer. Code answers exact commands, and an optional small local model explains results. Checks only report until the owner grants them and arms a response. Setup, usage, and tests are in [wraith/README.md](wraith/README.md).
 
+[wraith/rust/](wraith/rust/) holds WRAITH (Rust), a second edition of WRAITH written in Rust. It ships signed Linux and Windows builds plus the Rust source, and `wraith verify release-manifest.json` checks the Ed25519 signature and every file hash. See [wraith/rust/README.md](wraith/rust/README.md).
+
 ## ATLAS
 
 [atlas/](atlas/) holds ATLAS v1.7.0, an offline-first local AI agent that runs on your own machine with no cloud dependency. It pairs a small local language model with a library of composable bricks and a brick factory that assembles and tests projects from a recipe. It needs only Python 3 and the standard library. Setup, usage, and tests are in [atlas/README.md](atlas/README.md).
